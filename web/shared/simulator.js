@@ -33,6 +33,7 @@ var state = {
     roleStats: { str_val: 0, dex: 0, con: 0, int_val: 0 },
     globalVars: {},
     saveChannel: '',
+    saveVersion: 0,
     bornTalentRC: 0,
 };
 
@@ -550,6 +551,7 @@ function captureImportSnapshot() {
         global_vars: state.globalVars || {},
         born_talent_rc: Number(state.bornTalentRC) || 0,
         save_channel: state.saveChannel || '',
+        save_version: Number(state.saveVersion) || 0,
     };
 }
 
@@ -860,6 +862,7 @@ function renderTalents() {
                 global_vars: state.globalVars || state.saveData?.globalVariable || {},
                 born_talent_rc: Number(state.bornTalentRC) || 0,
                 save_channel: state.saveChannel || '',
+                save_version: Number(state.saveVersion) || 0,
             };
             const analysis = wasmFirstPityJumpCandidates(snapshot);
             const candidates = (analysis && analysis.candidates) || [];
@@ -1246,6 +1249,14 @@ function selectRoleFromSave(roleKey) {
     const role = entry.role;
     const bt = role.BornTalent || {};
 
+    // 手动洗髓入口也必须使用存档本身的数据库版本。共享存档可能把
+    // `meta.version` 保存成“明文”等展示标签；如果这里不重新校准，
+    // wash_route_engine 会误走旧版脉序（于小雪会退回第 22 洗/66 丹出紫）。
+    const archiveVersion = Number(state.saveData?.DBVersion);
+    if (Number.isFinite(archiveVersion) && archiveVersion > 0) {
+        state.saveVersion = archiveVersion;
+    }
+
     state.seed = bt.S !== undefined ? Number(bt.S) : 0;
     state.bornTalentRC = bt.RC !== undefined && bt.RC !== null ? (Number(bt.RC) || 0) : 0;
     const lt = role.LuckTalent || {};
@@ -1330,6 +1341,13 @@ function resetCurrentRole() {
 
 function loadParsedSaveData(saveData, silent) {
     state.saveData = saveData;
+    // Plain JSON files may carry a human-readable import label in
+    // state.saveVersion. Keep the numeric game version from the save itself
+    // so sequence rules (notably BornTalent.RC stepping) select correctly.
+    const archiveVersion = Number(saveData?.DBVersion);
+    if (Number.isFinite(archiveVersion) && archiveVersion > 0) {
+        state.saveVersion = archiveVersion;
+    }
     // 存档平台/渠道在调用本函数前已由导入入口写入 state.savePlatform / state.saveChannel
     autoSelectWashAlgoForSave();
     state.bagPills = 0;
@@ -1794,6 +1812,7 @@ function buildExchangeSequenceWasmState(role) {
         global_vars: state.saveData?.globalVariable || {},
         born_talent_rc: born.RC !== undefined && born.RC !== null ? (Number(born.RC) || 0) : 0,
         save_channel: state.saveChannel || '',
+        save_version: Number(state.saveVersion) || 0,
     };
 }
 
@@ -5641,6 +5660,7 @@ function pulseStartState() {
         role_stats: pick(src.role_stats, pick(src.roleStats, {})),
         global_vars: pick(src.global_vars, pick(src.globalVars, {})),
         save_channel: pick(src.save_channel, pick(src.saveChannel, '')),
+        save_version: Number(pick(src.save_version, pick(src.saveVersion, state.saveVersion))) || 0,
         // —— 模拟器当前资质：决定槽数 / 丹耗 / 保底 / 可用紫脉池 ——
         zizhi: (state && state.zizhi != null) ? Number(state.zizhi) : Number(src.zizhi),
         mode: pick(src.mode, state.mode),
@@ -6445,8 +6465,10 @@ let equipAutoResultPageSize = 30;
 let equipAutoResultLocationFilter = '';
 let equipAutoResultPaperFilter = '';
 let equipAutoResultQualityFilter = '';
+let equipAutoResultSort = '';
 let equipAutoResultAttachFilter = '';
 let equipAutoResultAttachOnly = false;
+let equipAutoShowBlue = false;
 let equipAutoManualAttachStates = new Map();
 let jianwangAutoRunning = false;
 let jianwangAutoCancelRequested = false;
@@ -6504,6 +6526,7 @@ function invalidateEquipAutoPrediction(message) {
     equipAutoResultLocationFilter = '';
     equipAutoResultPaperFilter = '';
     equipAutoResultQualityFilter = '';
+    equipAutoResultSort = '';
     equipAutoResultAttachFilter = '';
     equipAutoManualAttachStates = new Map();
     if (equipAutoRunning) equipAutoCancelRequested = true;
@@ -6544,7 +6567,7 @@ function equipAutoAvailablePaperMap() {
             if (!EQUIP_AUTO_ALLOWED_PAPER_IDS.has(Number(item.paper.id))) return;
             const minColor = Number(item.paper.min_color || 1);
             const maxColor = Number(item.paper.max_color || 4);
-            if (Number(item.equip.lv || 0) < 90 || minColor > 4 || maxColor < 4) return;
+            if (Number(item.equip.lv || 0) < 90 || minColor > 4 || maxColor < 3) return;
             const key = String(item.paper.id);
             const entry = map.get(key) || { ...item, npcIds: [] };
             entry.npcIds.push(npcId);
@@ -6869,12 +6892,12 @@ function equipAutoRefinementShownValue(maximum) {
 }
 
 function equipAutoFormatRefinementTotal(refinement) {
-    const total = Number(refinement && refinement.total);
+    const total = equipAutoRefinementTotal(refinement);
     if (!Number.isFinite(total) || !equipAutoUsesPercentFormat(refinement && refinement.prop, total)) {
-        return equipAutoFormatPropValue(refinement && refinement.prop, refinement && refinement.total);
+        return equipAutoFormatPropValue(refinement && refinement.prop, total);
     }
     const slotValues = [1, 2, 3]
-        .map(slot => equipAutoRefinementShownValue(refinement && refinement.maxima && refinement.maxima[slot]))
+        .map(slot => Number(refinement && refinement.maxima && refinement.maxima[slot] && refinement.maxima[slot].value))
         .filter(Number.isFinite);
     if (!slotValues.length) return equipAutoFormatPropValue(refinement.prop, total);
     const displayedTotal = slotValues.reduce((sum, value) => sum + equipAutoPercentagePoints(value), 0);
@@ -6942,7 +6965,11 @@ function equipAutoRefinementHtml(refinement, upgradeCost = null) {
     const slots = [1, 2, 3].map(slot => {
         const maximum = refinement.maxima[slot];
         if (!maximum) return `<span>槽位 ${slot}：无</span>`;
-        const occurrences = maximum.occurrences.map(item => item.source === 'original' ? '原有' : `#${item.index}`).join('、');
+        const occurrences = maximum.occurrences.map(item => item.source === 'original'
+            ? '原有'
+            : (item.keptValue != null && Number(item.keptValue) !== Number(maximum.value)
+                ? `#${item.index}（预锁${equipAutoFormatPropValue(refinement.prop, item.keptValue)}）`
+                : `#${item.index}`)).join('、');
         // 洗出来的原始值照实显示，理论上限（值÷系数）放括号里；两者一样就不重复
         const rawTxt = equipAutoFormatPropValue(refinement.prop, maximum.value);
         const theoreticalTxt = equipAutoFormatPropValue(refinement.prop, equipAutoRefinementShownValue(maximum));
@@ -6950,12 +6977,12 @@ function equipAutoRefinementHtml(refinement, upgradeCost = null) {
         return `<span>槽位 ${slot}：${escapeAiHtml(slotTxt)}<small>（${occurrences}）</small></span>`;
     }).join('');
     const plan = refinement.plan;
-    const accepts = plan ? plan.accepts.map(item => `#${item.index}（槽${item.slot}）`).join(' → ') : '无';
+    const accepts = plan ? plan.accepts.map(item => `#${item.index}（槽${item.slot}${item.prelock ? '预锁' : '保留'}${item.prelock ? '+' + equipAutoFormatPropValue(refinement.prop, item.value) : ''}）`).join(' → ') : '无';
     const totalCost = mergeEquipAutoCosts(upgradeCost, plan && plan.cost);
     return `<div class="equip-auto-refine-card">
-        <div class="equip-auto-refine-title"><strong>精炼 · ${escapeAiHtml(label)}</strong><span class="equip-auto-max-value">最高${escapeAiHtml(label)} ${escapeAiHtml(equipAutoFormatRefinementTotal(refinement))}</span></div>
+        <div class="equip-auto-refine-title"><strong>精炼 · ${escapeAiHtml(label)}</strong><span class="equip-auto-max-value">实际${escapeAiHtml(label)} ${escapeAiHtml(equipAutoFormatRefinementTotal(refinement))}</span></div>
         <div class="equip-auto-slot-list">${slots}</div>
-        <div>状态回放：${accepts}${plan ? `，做到第 ${plan.cutoff} 次为止` : ''}</div>
+        <div class="equip-auto-refine-route"><span class="equip-auto-refine-route-label">操作路线</span><div class="equip-auto-refine-route-steps">${plan ? plan.accepts.map(item => `<span class="equip-auto-refine-step${item.prelock ? ' is-prelock' : ''}"><small>#${Number(item.index)}</small><strong>槽${Number(item.slot)}${item.prelock ? '预锁' : '保留'}</strong>${item.prelock ? `<em>+${escapeAiHtml(equipAutoFormatPropValue(refinement.prop, item.value))}</em>` : ''}</span>`).join('<i aria-hidden="true">›</i>') : '<span class="equip-auto-refine-step">无</span>'}</div><small class="equip-auto-refine-route-cutoff">至第 ${plan ? plan.cutoff : 0} 次</small></div>
         <div class="equip-auto-cost-line">消耗（精炼消耗）：${plan ? equipAutoFormatCost(plan.cost) : '无'}</div>
         <div class="equip-auto-total-cost-line">总消耗（升炼 + 精炼）：${equipAutoFormatCost(totalCost)}</div>
     </div>`;
@@ -6969,6 +6996,7 @@ function equipAutoAttachmentHtml(attachment) {
         return `<div class="equip-auto-attach-card"><strong>附加 · ${escapeAiHtml(attachment.materialName)} ${stageHtml}</strong><div class="ai-result-error">附加不可用</div></div>`;
     }
     const maxima = (attachment.maxima || []).filter(item => item.recommendedIndex != null);
+    const mangjingPerAttempt = EquipmentAutoOptimizer.mangjingPerAttempt(attachment.equipLevel);
     const maximumSummary = maxima.map(maximum => `最高${escapeAiHtml(equipAutoPropertyLabel(maximum.prop))} ${escapeAiHtml(equipAutoFormatPropValue(maximum.prop, maximum.value))} · 第 ${maximum.indexes.join('、')} 次`).join('；');
     const sequenceItems = attachment.items || [];
     const showProperty = new Set(sequenceItems.map(item => item.prop)).size > 1;
@@ -6989,7 +7017,7 @@ function equipAutoAttachmentHtml(attachment) {
         <div class="equip-auto-refine-title"><strong>芒晶洗练 · ${escapeAiHtml(attachment.materialName)} ${stageHtml}</strong><span class="equip-auto-attachment-value">${maximumSummary || '预测范围内未出现可用属性'}</span></div>
         <div class="equip-auto-attachment-maxima">${maxima.map(maximum => `<div class="equip-auto-attachment-maximum">
             <span>${escapeAiHtml(equipAutoPropertyLabel(maximum.prop))}</span>
-            <span class="equip-auto-cost-line">消耗：芒晶×${maximum.recommendedIndex}</span>
+            <span class="equip-auto-cost-line">消耗：芒晶×${Number(maximum.recommendedIndex) * mangjingPerAttempt}（每次×${mangjingPerAttempt}）</span>
         </div>`).join('')}</div>
         ${sequence ? `<ol class="equip-auto-attach-sequence" aria-label="芒晶洗练逐次结果">${sequence}</ol>` : ''}
     </div>`;
@@ -7024,7 +7052,7 @@ function equipAutoAttachCount() {
     return clampEquipAutoNumber('autoEquipAttachCount', 1, 5000, 50);
 }
 
-// 候选装备盲晶洗练的「全局最高值」摘要：取升炼后 N 次中 value 最大的那次（含词条、数值、第几次）
+// 候选装备芒晶洗练的「全局最高值」摘要：取升炼后 N 次中 value 最大的那次（含词条、数值、第几次）
 function equipAutoAttachPeak(candidate) {
     const state = equipAutoManualAttachState(candidate);
     const items = Array.isArray(state.result && state.result.items) ? state.result.items : [];
@@ -7095,7 +7123,12 @@ const EQUIP_AUTO_REFINEMENT_THEORETICAL_MAX_MULTIPLIER = 1.25;
 const EQUIP_AUTO_REFINEMENT_SLOT_MULTIPLIERS = Object.freeze([1, 0.75, 0.5]);
 
 function equipAutoRefinementTotal(refinement) {
-    const slotValues = [1, 2, 3].map(slot => equipAutoRefinementShownValue(refinement && refinement.maxima && refinement.maxima[slot]))
+    if (typeof EquipmentAutoOptimizer !== 'undefined'
+        && typeof EquipmentAutoOptimizer.refinementActualTotal === 'function') {
+        return EquipmentAutoOptimizer.refinementActualTotal(refinement);
+    }
+    const slotValues = [1, 2, 3]
+        .map(slot => Number(refinement && refinement.maxima && refinement.maxima[slot] && refinement.maxima[slot].value))
         .filter(Number.isFinite);
     if (slotValues.length) return slotValues.reduce((sum, value) => sum + value, 0);
     return Math.max(0, Number(refinement && refinement.total) || 0);
@@ -7120,15 +7153,18 @@ function equipAutoTheoreticalSlotMaximum(candidate, prop, slot = 1) {
 function equipAutoRatingReference(candidate) {
     const reference = {};
     const embedded = candidate && candidate.refinementRatingReference;
+    const equip = typeof EQUIP_DATA !== 'undefined' && EQUIP_DATA.equipment
+        ? EQUIP_DATA.equipment[String(candidate && candidate.equipId)] : null;
     (candidate && candidate.refinements || []).forEach(refinement => {
         const prop = String(refinement.prop || '');
         if (!prop) return;
         const candidateMaximum = Number(embedded && embedded[prop]);
-        reference[prop] = Number.isFinite(candidateMaximum) && candidateMaximum > 0
-            ? candidateMaximum
-            : EQUIP_AUTO_REFINEMENT_SLOT_MULTIPLIERS.reduce((sum, _, index) => (
-                sum + equipAutoTheoreticalSlotMaximum(candidate, prop, index + 1)
-            ), 0);
+        reference[prop] = typeof EquipmentAutoOptimizer !== 'undefined'
+            ? EquipmentAutoOptimizer.partRefinementReference(EQUIP_DATA, equip && equip.type, prop, candidateMaximum)
+            : Number.isFinite(candidateMaximum) && candidateMaximum > 0 ? candidateMaximum
+                : EQUIP_AUTO_REFINEMENT_SLOT_MULTIPLIERS.reduce((sum, _, index) => (
+                    sum + equipAutoTheoreticalSlotMaximum(candidate, prop, index + 1)
+                ), 0);
     });
     return reference;
 }
@@ -7141,14 +7177,52 @@ function equipAutoRatingForPercent(percent) {
 }
 
 function equipAutoRefinementRating(candidate, refinement, reference = equipAutoRatingReference(candidate)) {
+    if (refinement && refinement.prop === 'mp_back') {
+        return { min: 0, key: 'white', label: '特殊词条', percent: 0, roundedPercent: 0 };
+    }
+    if (typeof EquipmentAutoOptimizer !== 'undefined'
+        && typeof EquipmentAutoOptimizer.scoreEquipmentRefinement === 'function') {
+        const score = EquipmentAutoOptimizer.scoreEquipmentRefinement(EQUIP_DATA, candidate.equipId,
+            refinement && refinement.prop, equipAutoRefinementTotal(refinement), candidate.region);
+        return equipAutoRatingForPercent(score.finalScore);
+    }
     const maximum = Number(reference && reference[refinement && refinement.prop]) || 0;
     const percent = maximum > 0 ? equipAutoRefinementTotal(refinement) / maximum * 100 : 0;
     return equipAutoRatingForPercent(percent);
 }
 
 function equipAutoCandidateRating(candidate, reference = equipAutoRatingReference(candidate)) {
-    const ratings = (candidate.refinements || []).map(refinement => equipAutoRefinementRating(candidate, refinement, reference));
+    const refinements = candidate.refinements || [];
+    const ratings = refinements.filter(refinement => refinement.prop !== 'mp_back')
+        .map(refinement => equipAutoRefinementRating(candidate, refinement, reference));
+    if (!ratings.length && refinements.some(refinement => refinement.prop === 'mp_back')) {
+        return { min: 0, key: 'white', label: '特殊词条', percent: 0, roundedPercent: 0 };
+    }
     return equipAutoRatingForPercent(ratings.length ? Math.max(...ratings.map(item => item.percent)) : 0);
+}
+
+function equipAutoCostTotals(...costs) {
+    if (typeof EquipmentAutoOptimizer !== 'undefined'
+        && typeof EquipmentAutoOptimizer.costTotals === 'function') {
+        return EquipmentAutoOptimizer.costTotals(...costs);
+    }
+    return { silver: 0, lianjin: 0 };
+}
+
+function equipAutoCandidateBestRefinement(candidate, reference = equipAutoRatingReference(candidate)) {
+    return (candidate && candidate.refinements || []).reduce((best, refinement) => {
+        const rating = equipAutoRefinementRating(candidate, refinement, reference);
+        return !best || rating.percent > best.rating.percent ? { refinement, rating } : best;
+    }, null);
+}
+
+function equipAutoCandidateConsumption(candidate) {
+    const best = equipAutoCandidateBestRefinement(candidate);
+    return equipAutoCostTotals(
+        candidate && candidate.craftCost,
+        candidate && candidate.upgradeCost,
+        best && best.refinement && best.refinement.plan && best.refinement.plan.cost,
+    );
 }
 
 function equipAutoCandidateHtml(candidate) {
@@ -7156,7 +7230,7 @@ function equipAutoCandidateHtml(candidate) {
     const rating = equipAutoCandidateRating(candidate, ratingReference);
     const targetSummary = candidate.refinements.map(refinement => {
         const refinementRating = equipAutoRefinementRating(candidate, refinement, ratingReference);
-        return `<span class="equip-auto-max-summary" title="${escapeAiHtml(equipAutoPropertyLabel(refinement.prop))}品质：${refinementRating.label} ${refinementRating.roundedPercent}%"><span>最高${escapeAiHtml(equipAutoPropertyLabel(refinement.prop))}</span><strong class="is-${refinementRating.key}">${escapeAiHtml(equipAutoFormatRefinementTotal(refinement))}</strong></span>`;
+        return `<span class="equip-auto-max-summary" title="${escapeAiHtml(equipAutoPropertyLabel(refinement.prop))}实际结果品质：${refinementRating.label} ${refinementRating.roundedPercent}%"><span>实际${escapeAiHtml(equipAutoPropertyLabel(refinement.prop))}</span><strong class="is-${refinementRating.key}">${escapeAiHtml(equipAutoFormatRefinementTotal(refinement))}</strong></span>`;
     }).join('<span class="equip-auto-summary-separator">·</span>');
     const locationSummary = candidate.location ? `<span class="equip-auto-summary-separator">·</span><span class="equip-auto-location-summary">${escapeAiHtml(candidate.location)}</span>` : '';
     const regionSummary = candidate.region.length
@@ -7164,12 +7238,15 @@ function equipAutoCandidateHtml(candidate) {
         : '<span class="equip-auto-region-summary is-empty">无地区附加</span>';
     const attachPeak = equipAutoAttachPeak(candidate);
     const attachPeakSummary = attachPeak
-        ? `<span class="equip-auto-attach-peak-summary" title="盲晶洗练 ${equipAutoAttachCount()} 次全局最高值"><span>盲晶最高</span><strong>${escapeAiHtml(equipAutoPropertyLabel(attachPeak.prop))} ${escapeAiHtml(equipAutoFormatPropValue(attachPeak.prop, attachPeak.value))}</strong><small>第 ${Number(attachPeak.index)} 次</small></span>`
+        ? `<span class="equip-auto-attach-peak-summary" title="芒晶洗练 ${equipAutoAttachCount()} 次全局最高值"><span>芒晶最高</span><strong>${escapeAiHtml(equipAutoPropertyLabel(attachPeak.prop))} ${escapeAiHtml(equipAutoFormatPropValue(attachPeak.prop, attachPeak.value))}</strong><small>第 ${Number(attachPeak.index)} 次</small></span>`
         : '';
+    const consumption = equipAutoCandidateConsumption(candidate);
+    const consumptionSummary = `<span class="equip-auto-consumption-summary" title="打造至该件装备 + 升炼 + 达到当前最高品质精炼结果的实际总消耗"><span>实际总消耗</span><strong>银两${equipAutoFormatSilver(consumption.silver)}</strong><strong>连金泥×${Number(consumption.lianjin).toLocaleString()}</strong></span>`;
+    const qualityBadge = Number(candidate.color) === 3 ? '<span class="equip-auto-quality-badge is-blue">蓝装</span>' : '';
     return `<details class="equip-auto-candidate">
         <summary>
-            <span class="equip-auto-rating is-${rating.key}" title="精炼评级：${rating.label} ${rating.roundedPercent}%（按三槽理论满值）"><strong>${rating.label}</strong><small>${rating.roundedPercent}%</small></span>
-            <span class="equip-auto-candidate-title"><b>${escapeAiHtml(candidate.paperName)} · 第 ${candidate.craftIndex} 次</b><span class="equip-auto-candidate-meta"><span class="equip-auto-equip-summary">${escapeAiHtml(candidate.equipName)}</span>${locationSummary}${targetSummary ? `<span class="equip-auto-summary-separator">·</span>${targetSummary}` : ''}<span class="equip-auto-summary-separator">·</span>${regionSummary}${attachPeakSummary ? `<span class="equip-auto-summary-separator">·</span>${attachPeakSummary}` : ''}</span></span>
+            <span class="equip-auto-rating is-${rating.key}" title="综合评分：${rating.label} ${rating.roundedPercent}%（精炼基础 + 地区附加）"><strong>${rating.label}</strong><small>${rating.roundedPercent}%</small></span>
+            <span class="equip-auto-candidate-title"><b>${qualityBadge}${escapeAiHtml(candidate.paperName)} · 第 ${candidate.craftIndex} 次</b><span class="equip-auto-candidate-meta"><span class="equip-auto-equip-summary">${escapeAiHtml(candidate.equipName)}</span>${locationSummary}${targetSummary ? `<span class="equip-auto-summary-separator">·</span>${targetSummary}` : ''}<span class="equip-auto-summary-separator">·</span>${regionSummary}${attachPeakSummary ? `<span class="equip-auto-summary-separator">·</span>${attachPeakSummary}` : ''}<span class="equip-auto-summary-separator">·</span>${consumptionSummary}</span></span>
         </summary>
         <div class="equip-auto-candidate-body">
             <div class="equip-auto-detail-grid">
@@ -7186,10 +7263,7 @@ function equipAutoCandidateHtml(candidate) {
 }
 
 function equipAutoCandidateListHtml(candidates) {
-    const sorted = [...(candidates || [])].sort((a, b) => String(a.location).localeCompare(String(b.location), 'zh')
-        || String(a.paperName).localeCompare(String(b.paperName), 'zh')
-        || (a.craftIndex - b.craftIndex));
-    return `<div class="equip-auto-candidate-list">${sorted.map(candidate => equipAutoCandidateHtml(candidate)).join('')}</div>`;
+    return `<div class="equip-auto-candidate-list">${(candidates || []).map(candidate => equipAutoCandidateHtml(candidate)).join('')}</div>`;
 }
 
 function equipAutoResultPaperKey(candidate) {
@@ -7198,7 +7272,8 @@ function equipAutoResultPaperKey(candidate) {
 
 function equipAutoFilteredCandidates(candidates) {
     const attachThreshold = equipAutoResultAttachFilter === '' ? null : Number(equipAutoResultAttachFilter);
-    return (Array.isArray(candidates) ? candidates : []).filter(candidate => {
+    const filtered = (Array.isArray(candidates) ? candidates : []).filter(candidate => {
+        if (!equipAutoShowBlue && Number(candidate.color) === 3) return false;
         if (equipAutoResultLocationFilter && String(candidate.location || '') !== equipAutoResultLocationFilter) return false;
         if (equipAutoResultPaperFilter && equipAutoResultPaperKey(candidate) !== equipAutoResultPaperFilter) return false;
         if (equipAutoResultQualityFilter && equipAutoCandidateRating(candidate).key !== equipAutoResultQualityFilter) return false;
@@ -7213,6 +7288,17 @@ function equipAutoFilteredCandidates(candidates) {
             if (!(peakValue >= attachThreshold)) return false;
         }
         return true;
+    });
+    const defaultCompare = (a, b) => String(a.location).localeCompare(String(b.location), 'zh')
+        || String(a.paperName).localeCompare(String(b.paperName), 'zh')
+        || (a.craftIndex - b.craftIndex);
+    const [field, direction] = String(equipAutoResultSort || '').split('-');
+    if (!['silver', 'lianjin'].includes(field)) return filtered.sort(defaultCompare);
+    const multiplier = direction === 'desc' ? -1 : 1;
+    return filtered.sort((a, b) => {
+        const aCost = equipAutoCandidateConsumption(a)[field];
+        const bCost = equipAutoCandidateConsumption(b)[field];
+        return (aCost - bCost) * multiplier || defaultCompare(a, b);
     });
 }
 
@@ -7244,12 +7330,25 @@ function equipAutoResultFilterOptionsHtml(candidates) {
                 ${[...EQUIP_AUTO_RATING_LEVELS].reverse().map(level => `<option value="${level.key}">${level.label}</option>`).join('')}
             </select>
         </label>
-        <label class="equip-auto-attach-filter" for="equipAutoResultAttachFilter"><span>盲晶筛选</span>
-            <input type="number" class="equip-auto-attach-input" id="equipAutoResultAttachFilter" min="0" step="any" placeholder="盲晶最高值≥">
+        <label class="equip-auto-sort-filter" for="equipAutoResultSort"><span>消耗排序</span>
+            <select id="equipAutoResultSort">
+                <option value="">默认顺序</option>
+                <option value="silver-asc">银两从少到多</option>
+                <option value="silver-desc">银两从多到少</option>
+                <option value="lianjin-asc">连金泥从少到多</option>
+                <option value="lianjin-desc">连金泥从多到少</option>
+            </select>
+        </label>
+        <label class="equip-auto-attach-filter" for="equipAutoResultAttachFilter"><span>芒晶筛选</span>
+            <input type="number" class="equip-auto-attach-input" id="equipAutoResultAttachFilter" min="0" step="any" placeholder="芒晶最高值≥">
         </label>
         <label class="equip-auto-attach-only-filter" for="equipAutoResultAttachOnlyFilter">
             <input type="checkbox" id="equipAutoResultAttachOnlyFilter" ${equipAutoResultAttachOnly ? 'checked' : ''}>
             <span>仅附加装备</span>
+        </label>
+        <label class="equip-auto-attach-only-filter" for="equipAutoShowBlueFilter">
+            <input type="checkbox" id="equipAutoShowBlueFilter" ${equipAutoShowBlue ? 'checked' : ''}>
+            <span>显示蓝色装备</span>
         </label>
     </div>`;
 }
@@ -7285,6 +7384,7 @@ function renderEquipAutoResultPage() {
     const locationFilter = document.getElementById('equipAutoResultLocationFilter');
     const paperFilter = document.getElementById('equipAutoResultPaperFilter');
     const qualityFilter = document.getElementById('equipAutoResultQualityFilter');
+    const sortFilter = document.getElementById('equipAutoResultSort');
     const range = pageData.items.length ? `${pageData.start + 1}–${pageData.end}` : '0';
     const totalSuffix = filteredCandidates.length === equipAutoLastResult.candidates.length
         ? ''
@@ -7295,8 +7395,11 @@ function renderEquipAutoResultPage() {
     if (locationFilter) locationFilter.value = equipAutoResultLocationFilter;
     if (paperFilter) paperFilter.value = equipAutoResultPaperFilter;
     if (qualityFilter) qualityFilter.value = equipAutoResultQualityFilter;
+    if (sortFilter) sortFilter.value = equipAutoResultSort;
     const attachOnly = document.getElementById('equipAutoResultAttachOnlyFilter');
     if (attachOnly) attachOnly.checked = equipAutoResultAttachOnly;
+    const showBlue = document.getElementById('equipAutoShowBlueFilter');
+    if (showBlue) showBlue.checked = equipAutoShowBlue;
     if (previous) previous.disabled = pageData.page <= 1;
     if (next) next.disabled = pageData.page >= pageData.pageCount;
     if (heading) heading.textContent = `筛选结果：${filteredCandidates.length} 件，本页 ${pageData.items.length} 件`;
@@ -7382,10 +7485,14 @@ function handleEquipAutoResultControlChange(event) {
         equipAutoResultPaperFilter = String(event.target.value || '');
     } else if (event.target.id === 'equipAutoResultQualityFilter') {
         equipAutoResultQualityFilter = String(event.target.value || '');
+    } else if (event.target.id === 'equipAutoResultSort') {
+        equipAutoResultSort = String(event.target.value || '');
     } else if (event.target.id === 'equipAutoResultAttachFilter') {
         equipAutoResultAttachFilter = String(event.target.value || '');
     } else if (event.target.id === 'equipAutoResultAttachOnlyFilter') {
         equipAutoResultAttachOnly = event.target.checked;
+    } else if (event.target.id === 'equipAutoShowBlueFilter') {
+        equipAutoShowBlue = event.target.checked;
     } else {
         return;
     }
@@ -7433,14 +7540,16 @@ function renderEquipAutoResults(result) {
     equipAutoResultLocationFilter = '';
     equipAutoResultPaperFilter = '';
     equipAutoResultQualityFilter = '';
+    equipAutoResultSort = '';
     equipAutoResultAttachFilter = '';
     equipAutoResultAttachOnly = false;
+    equipAutoShowBlue = false;
     equipAutoManualAttachStates = new Map();
     precomputeEquipAutoAttachments(result);
     container.dataset.hasResult = 'true';
     if (!result || !result.candidates || !result.candidates.length) {
         const skipped = Number(result && result.summary && result.summary.skippedBranchCount || 0);
-        container.innerHTML = `<div class="ai-result-error">当前兼容范围没有打造出紫装，请增加打造次数或调整地点、图纸与材料。${skipped ? ` 已跳过 ${skipped} 个属性不兼容分支。` : ''}</div>`;
+        container.innerHTML = `<div class="ai-result-error">当前兼容范围没有打造出可分析的蓝/紫装备，请增加打造次数或调整地点、图纸与材料。${skipped ? ` 已跳过 ${skipped} 个属性不兼容分支。` : ''}</div>`;
         return;
     }
     container.innerHTML = `${(result.skippedBranches || []).length ? `<details class="equip-auto-skipped-branches"><summary>查看跳过的 ${result.skippedBranches.length} 个分支</summary>${result.skippedBranches.map(branch => `<div>${escapeAiHtml(branch.location)} · ${escapeAiHtml(branch.paperName)}：${escapeAiHtml(branch.reason)}</div>`).join('')}</details>` : ''}
@@ -7503,6 +7612,7 @@ async function runEquipAutoSimulation() {
                 craftCount: clampEquipAutoNumber('autoEquipCraftCount', 1, 5000, 100),
                 refineCount: clampEquipAutoNumber('autoEquipRefineCount', 1, 1000, 500),
                 attachCount: clampEquipAutoNumber('autoEquipAttachCount', 1, 5000, 50),
+                includeBlue: true,
             },
             bridge: {
                 getMakeState: () => wasmMakeGetState(),

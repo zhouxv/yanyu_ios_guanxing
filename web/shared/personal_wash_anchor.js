@@ -22,7 +22,7 @@
     }
     function* search(ctx, cap, accept, progress) {
         const {initialState,options,engine} = ctx;
-        if (ctx.dlcMode || engine.international || initialState.luck_seed_inited ||
+        if (ctx.dlcMode || engine.international || !root.SequenceRules.washRC(initialState) || initialState.luck_seed_inited ||
             options.maxZi < 153 || !ctx.targetIds.length || cap < engine.at(153).eat) return;
         const startZi = Math.max(153, initialState.zizhi);
         const raw = startZi === initialState.zizhi ? initialState : {...initialState,zizhi:startZi};

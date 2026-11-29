@@ -12,7 +12,7 @@
         const required = new Set(targetIds);
         const wanted = new Set([...targetIds, ...compatibleGroups.flat()]);
         const startingLocks = (ctx.initialState.talents || []).filter(t => t.locked).map(t => t.id);
-        const keyOf = root.AutoWash2Engine.stateKey;
+        const keyOf = root.WashSourceEngine.stateKey;
         const slots = state => engine.slotCountFor(state.zizhi);
         let ceiling = cap, work = 0, washes = 0, limit = 0;
         let frontier, windows;

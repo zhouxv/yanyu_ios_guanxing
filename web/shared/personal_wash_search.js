@@ -1,9 +1,48 @@
 (function (root) {
     'use strict';
     const actions = () => root.PersonalWashRoutes;
+    const SourceEngine = root.WashSourceEngine.Engine;
+
+    // The shared engine handles individual draws. Keep a rule set per
+    // aptitude so opening a slot also switches the cost and pity threshold.
+    class PersonalEngine extends SourceEngine {
+        constructor(raw, options) {
+            const rules = {...options, advancePerDraw:root.SequenceRules.washRC(raw)};
+            super(root.TALENT_DATA, raw, {...rules, eligibleZi:154});
+            this.raw = raw;
+            this.rules = rules;
+            this.levels = new Map();
+        }
+        at(zi) {
+            if (!this.levels.has(zi)) {
+                const config = root.ZZ_DATA[zi];
+                if (!config) throw Error('无法读取该资质的洗脉规则');
+                this.levels.set(zi, new SourceEngine(root.TALENT_DATA, this.raw, {
+                    ...this.rules, eligibleZi:zi, slotCount:Number(config.num_talent),
+                    pity:Number(config.bd_zz), eat:Number(config.eat_xisui),
+                }));
+            }
+            return this.levels.get(zi);
+        }
+        isAllowedAt(id, zi, state) {
+            const engine = this.at(zi);
+            return state ? engine.allowedAtState(id, state) : engine.isAllowedAt(id, zi);
+        }
+        allowedForState(state, zi=state.zizhi) {
+            return this.at(zi).allowedForState(state, zi);
+        }
+        wash(state, positions) {
+            return this.at(state.zizhi).wash(state, positions);
+        }
+        replace(state, position, locks) {
+            return this.at(state.zizhi).replace(state, position, locks);
+        }
+    }
+    const createEngine = (raw, options={}) => new PersonalEngine(raw,options);
+
     function context(input) {
         const raw = input.initialState;
-        const engine = new root.AutoWash2Engine.Engine(root.TALENT_DATA, raw,
+        const engine = createEngine(raw,
             {dlcMode:!!input.dlcMode, eligibleTalentIds:input.eligibleTalentIds});
         return {...input, engine, startState:engine.initialState(raw)};
     }
@@ -142,5 +181,5 @@
         if (!best) throw firstError || Error('参考路线为空');
         return best;
     }
-    root.PersonalWashSearch = Object.freeze({context,goal,fitsSlots,apply,exchangeLocks,route,reference});
+    root.PersonalWashSearch = Object.freeze({createEngine,context,goal,fitsSlots,apply,exchangeLocks,route,reference});
 })(self);

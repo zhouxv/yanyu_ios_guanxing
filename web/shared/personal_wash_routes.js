@@ -17,6 +17,26 @@
         return actions;
     }
 
+    function compactActions(actions) {
+        const groups = [];
+        for (const action of actions) {
+            const last = groups.at(-1);
+            const sameWash = action.kind === 'wash' && last?.kind === 'wash'
+                && last.mode === action.mode && last.keepIds.length === action.keepIds.length
+                && last.keepIds.every((id,i) => id === action.keepIds[i]);
+            if (sameWash) {
+                last.count++;
+                last.cost += action.cost;
+                last.draws += action.draws;
+                last.generatedBars += action.generatedBars;
+                last.after = action.after;
+            } else {
+                groups.push({...action,keepIds:action.keepIds.slice(),count:action.kind==='wash'?1:0});
+            }
+        }
+        return groups;
+    }
+
     function positionsForIds(state, ids) {
         const remaining = state.talents.map((id, index) => ({ id, index, used: false }));
         return ids.map(id => {
@@ -70,7 +90,7 @@
     function actionOpen(engine, state) {
         const fourth = state.zizhi === 153;
         const upgraded = fourth ? engine.upgradeToFour(state)
-            : {...root.AutoWash2Engine.cloneState(state), zizhi: state.zizhi + 1};
+            : {...root.WashSourceEngine.cloneState(state), zizhi: state.zizhi + 1};
         return {
             state: upgraded,
             action: {
@@ -91,7 +111,7 @@
     }
 
     function replayNode(ctx, node, actions) {
-        let state = root.AutoWash2Engine.cloneState(ctx.startState);
+        let state = root.WashSourceEngine.cloneState(ctx.startState);
         let pills = 0;
         for (const action of actions) {
             if (action.kind === 'wash') {
@@ -103,15 +123,15 @@
                 if (position < 0) throw new Error(`路线回放失败：找不到待置换天赋 ${action.removedId}`);
                 state = ctx.engine.replace(state, position, action.keepIds).state;
             } else if (action.kind === 'openSlot') {
-                state = {...root.AutoWash2Engine.cloneState(state), zizhi: state.zizhi + 1};
+                state = {...root.WashSourceEngine.cloneState(state), zizhi: state.zizhi + 1};
             } else if (action.kind === 'upgrade') {
                 state = ctx.engine.upgradeToFour(state);
             } else throw Error('无法回放未知操作：' + action.kind);
-            if (root.AutoWash2Engine.stateKey(state) !== root.AutoWash2Engine.stateKey(action.after)) {
+            if (root.WashSourceEngine.stateKey(state) !== root.WashSourceEngine.stateKey(action.after)) {
                 throw new Error('路线回放失败：操作后状态与搜索状态不一致');
             }
         }
-        if (pills !== node.cost || root.AutoWash2Engine.stateKey(state) !== root.AutoWash2Engine.stateKey(node.state)) {
+        if (pills !== node.cost || root.WashSourceEngine.stateKey(state) !== root.WashSourceEngine.stateKey(node.state)) {
             throw new Error('路线回放失败：累计丹耗或最终状态不一致');
         }
     }
@@ -143,7 +163,7 @@
     function routeFromNode(ctx, node) {
         const actions = traceActions(node.trace);
         replayNode(ctx, node, actions);
-        const groups = root.AutoWash2Optimizer.compactActions(actions);
+        const groups = compactActions(actions);
         const steps = [];
         let cumulativePills = 0;
         let cumulativeWashes = 0;

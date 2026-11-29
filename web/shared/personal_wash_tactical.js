@@ -1,24 +1,54 @@
-/* Run the upstream tactical branches with a fixed amount of search work.
- * The seven-layer incumbent and all later improvements stay available. */
+/* Compare bounded candidates from the upstream route search after the seven layers. */
 (function (root) {
     'use strict';
     const MAX_CHECKS = 500000;
-    function replay(ctx, source) {
-        const text = source.steps.filter(s => s.type !== 'unlock')
-            .map((s,i) => (i+1)+'. '+s.label+'：'+s.detail).join('\n');
-        let route;
-        try { route = root.PersonalWashSearch.reference(ctx,text); }
-        catch { return null; }
-        const same = ['zizhi','seed','born_talent_rc','luck_seed','tal_lucky']
-            .every(k => route.finalState[k] === source.finalState[k]);
-        if (!same || route.totalPills !== source.totalPills || route.totalWashes !== source.totalWashes ||
-            route.finalTalents.length !== source.finalTalents.length ||
-            !route.finalTalents.every((talent,i) => talent.id === source.finalTalents[i].id)) return null;
-        route.kind = 'personal-tactical';
-        route.strategyLabel = '取得冲突紫脉后开槽与连续置换';
-        return route;
+
+    function replay(ctx, source, startZi) {
+        const search = root.PersonalWashSearch;
+        const routes = root.PersonalWashRoutes;
+        let state = ctx.startState, cost = 0, washes = 0, trace = null;
+        function apply(move) {
+            const result = search.apply(ctx, state, move);
+            state = result.state;
+            cost += result.action.cost;
+            trace = routes.traceAppend(trace, result.action);
+            if (cost > ctx.options.maxTotalPills) throw Error('候选超过丹耗上限');
+            return result.action;
+        }
+        try {
+            if (!Array.isArray(source.steps) || !Number.isInteger(source.washes) ||
+                source.washes < 0 || source.washes > ctx.options.maxTotalPills) return null;
+            while (state.zizhi < startZi) apply({type:'open'});
+            for (const step of source.steps) {
+                if (step.op === 'locks') continue;
+                if (step.op === 'upgrade') {
+                    if (state.zizhi !== step.fromZizhi || !Number.isInteger(step.toZizhi) ||
+                        step.toZizhi <= state.zizhi || step.toZizhi > ctx.options.maxZi) return null;
+                    while (state.zizhi < step.toZizhi) apply({type:'open'});
+                } else if (step.op === 'wash') {
+                    if (!Number.isInteger(step.count) || step.count < 1 || washes + step.count > source.washes) return null;
+                    const before = cost;
+                    for (let i = 0; i < step.count; i++) apply({type:'wash',keep:step.keepIds});
+                    washes += step.count;
+                    if (cost - before !== step.cost) return null;
+                } else if (step.op === 'exchange') {
+                    const pos = state.talents.indexOf(step.carrierId);
+                    if (pos < 0) return null;
+                    const action = apply({type:'exchange',pos,keep:step.lockIds});
+                    if (action.addedId !== step.addedId) return null;
+                } else return null;
+            }
+            const targetIds = search.goal(ctx,state);
+            if (!targetIds || cost !== source.pills || washes !== source.washes ||
+                root.WashSourceEngine.stateKey(state) !== source.finalEngineStateKey) return null;
+            return {...routes.routeFromNode({...ctx,targetIds},{state,cost,trace}),
+                kind:'personal-tactical',strategyLabel:'新版开槽与置换补搜'};
+        } catch {
+            return null;
+        }
     }
-    async function search(ctx, incumbent, accept, progress, checkpoint) {
+
+    async function search(ctx, incumbent, accept, progress, runSearch) {
         let cap = Math.min(ctx.options.maxTotalPills,(incumbent?.totalPills ?? Infinity)-1);
         if (cap < 1) return;
         const goals = root.PersonalWashSeedConstruction.combinations(ctx).filter(ids =>
@@ -27,49 +57,32 @@
         const field = new Set((incumbent?.finalTalents || []).map(t=>t.id));
         const preferred = goals.find(ids=>ids.every(id=>field.has(id)));
         if (preferred) goals.unshift(...goals.splice(goals.indexOf(preferred),1));
-        // Reserve half the work for improving the current concrete target set
-        // when there are alternatives. Every other set gets a turn as well.
         const primary = preferred && goals.length>1 ? Math.floor(MAX_CHECKS/2) : 0;
         const shared = Math.floor((MAX_CHECKS-primary)/goals.length);
+
+        // Seven-layer search still evaluates the lower-slot starts. The
+        // shared supplement searches from three slots, then replays opening
+        // those slots explicitly from the original save when it returns.
+        const startZi = Math.max(153,ctx.startState.zizhi);
+        const raw = {...ctx.initialState,zizhi:startZi,dlc_mode:!!ctx.dlcMode};
         for (const [index,ids] of goals.entries()) {
             if (cap<1) break;
             const limit = shared + (!index ? primary : 0);
-            let checked = 0;
-            const show = () => progress({tactical:true, message:'目标组合 '+(index+1)+' / '+goals.length+
-                '，已检查 '+Math.min(checked,limit).toLocaleString()+' / '+limit.toLocaleString()+' 次。'});
-            function collect(result) {
-                for (const item of result.routes || []) {
-                    if (!item.verified || item.totalPills > cap) continue;
-                    const valid = replay(ctx,item);
-                    if (valid) {
-                        if (valid.totalWashes > 0 && result.searchScope?.expandedNodes === 0 &&
-                                result.searchScope.rawWashesSimulated === 0)
-                            valid.strategyLabel = '上游起步候选（自用回放）';
-                        accept(valid);
-                        cap = valid.totalPills - 1;
-                    }
-                }
-            }
+            const show = ({expandedNodes=0}={}) => progress({tactical:true,
+                message:'新版补搜 '+(index+1)+' / '+goals.length+'，已展开 '+expandedNodes.toLocaleString()+' 个状态。'});
             show();
-            const input = {
-                initialState:ctx.initialState, targetIds:ids, talentData:root.TALENT_DATA,
-                bagPills:ctx.bagPills, hasBagPills:ctx.hasBagPills, dlcMode:ctx.dlcMode,
-                eligibleTalentIds:ctx.eligibleTalentIds,
-                onCandidate:collect,onProgress:show,shouldCancel:()=>++checked>limit,yieldControl:checkpoint,
-            };
-            // A starting route may return before the tactical graph is visited.
-            // Keep the remaining checks and rerun at the tighter replayed ceiling.
-            let nextCap = cap;
-            while (nextCap >= 0 && checked < limit) {
-                const result = await root.AutoWash2Optimizer.searchWashRoutes({
-                    ...input, options:{maxTotalPills:nextCap, searchIntensity:1},
-                });
-                collect(result);
-                await checkpoint();
-                if (result.searchScope?.expandedNodes !== 0 || cap >= nextCap) break;
-                nextCap = cap;
-            }
+            const result = await runSearch(raw,ids,{
+                budget:cap,
+                limits:{maxExpandedNodes:limit,maxUniqueStates:limit,maxWashSteps:limit,maxRuntimeMs:Number.MAX_SAFE_INTEGER},
+                runtime:{maxPolicyWashes:limit},
+            },show);
+            if (!result?.route || result.route.pills > cap) continue;
+            const route = replay(ctx,result.route,startZi);
+            if (!route) continue;
+            accept(route);
+            cap = route.totalPills - 1;
         }
     }
+
     root.PersonalWashTactical = Object.freeze({search,replay});
 })(self);

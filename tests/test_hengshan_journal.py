@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
@@ -77,6 +78,11 @@ class JournalRoundTrip(unittest.TestCase):
                 self.assertIsNone(other['config']);self.assertEqual(other['marks'],[])
                 site.set_snapshot({'example': 2},sequence_owner='beta')
                 self.assertEqual(post(site,'open')['routes'],[])
+                site.clear_snapshot()
+                with self.assertRaises(HTTPError) as error:
+                    post(site,'open')
+                self.assertEqual(error.exception.code,400)
+                error.exception.close()
                 self.assertTrue((Path(folder)/'hengshan-sequences.sqlite3').is_file())
             finally:
                 site.close()

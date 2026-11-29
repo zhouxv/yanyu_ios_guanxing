@@ -8,7 +8,7 @@ global.importScripts = (...files) => files.forEach(file => vm.runInThisContext(
     fs.readFileSync(path.join(__dirname, '../web/shared', file), 'utf8'), {filename:file}));
 importScripts('personal_wash_worker.js');
 
-const raw = {seed:12345, born_talent_rc:7, zizhi:153, role_id:10044, salt:278440,
+const raw = {seed:12345, born_talent_rc:7, save_version:73576, zizhi:153, role_id:10044, salt:278440,
     role_level:100, sex:1, vip:2, role_stats:{}, global_vars:{}, talents:[], tal_lucky:100000};
 function input(initialState, targetIds, compatibleGroups, budget, maxZi) {
     return {initialState,targetIds,compatibleGroups,options:{maxTotalPills:budget,maxZi}};
@@ -23,7 +23,7 @@ async function run(job) {
 // Use a FIFO worklist with repeated cost relaxation. For exchange try every
 // lock/position pair, without the production graph's deduplication by position.
 function enumerate(initial, budget, maxZi) {
-    const engine = new AutoWash2Engine.Engine(TALENT_DATA,initial);
+    const engine = PersonalWashSearch.createEngine(initial);
     const queue = [], visited = new Map();
     function visit(state,cost) {
         const key = JSON.stringify(state);
@@ -53,7 +53,7 @@ function report(route) {
         route.steps.map((s,i)=>(i+1)+'. '+s.label+'：'+s.detail).join('\n');
 }
 async function checkStrategyWorkflow() {
-    const engine = new AutoWash2Engine.Engine(TALENT_DATA,raw);
+    const engine = PersonalWashSearch.createEngine(raw);
     const once = engine.wash(engine.initialState(raw),[]);
     const purple = once.state.talents.find(id=>engine.quality(id)===4);
     assert.ok(purple);
@@ -72,7 +72,7 @@ async function checkStrategyWorkflow() {
 function checkConstructionReplay() {
     const held = 271;
     const initial = {...raw, talents:[{id:held,locked:true}], luck_seed:77, luck_seed_inited:true};
-    const engine = new AutoWash2Engine.Engine(TALENT_DATA, initial);
+    const engine = PersonalWashSearch.createEngine(initial);
     const hit = engine.wash(engine.initialState(initial), [0]);
     const purple = hit.state.talents.find(id => id !== held && engine.quality(id) === 4);
     assert.ok(purple);
@@ -91,24 +91,22 @@ function checkConstructionReplay() {
     assert.equal(check([{type:'upgrade',toZi:154,washes:0,cost:0,field:[held]},step],hit.cost).length,0);
 }
 function checkSeedPlanner() {
-    importScripts('auto_wash2_unified_route_constructor.js');
     const initial = {...raw, tal_lucky:0};
     const ids = [271,250];
     const ctx = PersonalWashSearch.context(input(initial,ids,[],4800,154));
     const plan = PersonalWashSeedPlanner.create(ctx);
     const params = {zi0:153, lead:16, n:0, maxWash:1400, budget:4800};
-    const upstream = AutoWash2UnifiedRouteConstructor.constructOnce(initial,ids,params);
-    assert.ok(upstream.ok && upstream.exchanges > 0);
     const personal = plan(ids,params);
-    assert.equal(personal.cost,upstream.cost);
-    assert.equal(personal.washes,upstream.washes);
+    assert.ok(personal?.steps.some(step=>step.type==='exchange'));
     const verified = PersonalWashSeedConstruction.replay(ctx,personal,153,personal.cost);
-    assert.deepEqual(verified.finalTalents.map(t=>t.id),upstream.field);
+    assert.ok(verified?.verified);
+    assert.equal(verified.totalPills,personal.cost);
+    assert.equal(verified.totalWashes,personal.washes);
     assert.equal(plan(ids,{...params,budget:personal.cost-1}),null);
 }
 async function checkAdditionalBranches() {
     const initial = {...raw,talents:[{id:271}]};
-    const engine = new AutoWash2Engine.Engine(TALENT_DATA,initial);
+    const engine = PersonalWashSearch.createEngine(initial);
     const roll = engine.wash(engine.initialState(initial),[0]);
     const other = roll.state.talents.find(id=>id!==271 && engine.quality(id)===4);
     const ctx = PersonalWashSearch.context(input(initial,[271,other],[],roll.cost,153));
@@ -123,52 +121,36 @@ async function checkAdditionalBranches() {
     try {
         for (const _ of PersonalWashAnchor.search(ctx,roll.cost,r=>{winner=r;},()=>{})) {}
         assert.equal(winner.totalPills,roll.cost);
-        assert.equal(PersonalWashTactical.replay(ctx,winner).totalPills,roll.cost);
-        assert.equal(PersonalWashTactical.replay(ctx,{...winner,finalState:{...winner.finalState,seed:-1}}),null);
         for (const _ of PersonalWashAnchor.search(ctx,roll.cost-1,()=>assert.fail('over budget'),()=>{})) {}
     } finally {global.AnchorRoutePlanner=real;}
-    const original=global.AutoWash2Optimizer, jobs=[];
+    const jobs=[];
     const grouped=PersonalWashSearch.context(input(raw,[271,250],[[262,264,276]],70,154));
-    try {
-        global.AutoWash2Optimizer = {...original,searchWashRoutes:async options=>{
-            let work=0;while (!options.shouldCancel()) work++;
-            jobs.push({ids:options.targetIds,work,cap:options.options.maxTotalPills});
-            return {routes:[]};
-        }};
-        const incumbent={totalPills:50,finalTalents:[271,250,276].map(id=>({id}))};
-        await PersonalWashTactical.search(grouped,incumbent,()=>assert.fail(),()=>{},async()=>{});
-        assert.deepEqual(jobs.map(j=>j.ids.at(-1)),[276,262,264]);
-        assert(jobs.every(j=>j.cap===49 && j.work>0));
-        assert(jobs[0].work>jobs[1].work && jobs[1].work===jobs[2].work);
-    } finally {global.AutoWash2Optimizer=original;}
+    const incumbent={totalPills:50,finalTalents:[271,250,276].map(id=>({id}))};
+    await PersonalWashTactical.search(grouped,incumbent,()=>assert.fail(),()=>{},async (_raw,ids,options)=>{
+        jobs.push({ids,work:options.limits.maxExpandedNodes,cap:options.budget});
+        return {route:null};
+    });
+    assert.deepEqual(jobs.map(j=>j.ids.at(-1)),[276,262,264]);
+    assert(jobs.every(j=>j.cap===49 && j.work>0));
+    assert(jobs[0].work>jobs[1].work && jobs[1].work===jobs[2].work);
 }
-async function checkEarlyCandidateRefinement() {
+async function checkUpstreamReplay() {
     const held = [271, 250];
     const initial = {...raw, zizhi:154, talents:held.map(id => ({id}))};
-    const engine = new AutoWash2Engine.Engine(TALENT_DATA, initial);
+    const engine = PersonalWashSearch.createEngine(initial);
     const firstWash = engine.wash(engine.initialState(initial), [0, 1]);
     const third = firstWash.state.talents.find(id => !held.includes(id) && engine.quality(id) === 4);
     assert.ok(third);
     const goals = [...held, third];
-    const ctx = PersonalWashSearch.context(input(initial, goals, [], 100, 154));
-    const first = {type:'wash', keep:held};
-    const early = PersonalWashSearch.route(ctx, [first, {type:'wash', keep:goals}], 'start-candidate');
-    const better = PersonalWashSearch.route(ctx, [first], 'searched');
-    const caps = [], winners = [];
-    const original = global.AutoWash2Optimizer;
-    try {
-        global.AutoWash2Optimizer = {...original, searchWashRoutes: async options => {
-            caps.push(options.options.maxTotalPills);
-            const count = caps.length - 1;
-            const result = {routes:[count ? better : early], searchScope:{expandedNodes:count, rawWashesSimulated:count}};
-            options.onCandidate(result);
-            return result;
-        }};
-        await PersonalWashTactical.search(ctx, null, route => winners.push(route), () => {}, async () => {});
-        assert.deepEqual(caps, [100, early.totalPills - 1]);
-        assert.deepEqual(winners.map(route => route.totalPills), [early.totalPills, better.totalPills]);
-        assert.match(winners[0].strategyLabel, /起步候选/);
-    } finally { global.AutoWash2Optimizer = original; }
+    const ctx = PersonalWashSearch.context(input(initial, goals, [], firstWash.cost, 154));
+    const {route:candidate} = WashSearchV2.search(initial,goals,{budget:firstWash.cost,stopOnFirstRoute:true});
+    assert.ok(candidate,'shared search must return a candidate the personal worker can replay');
+    const winners=[];
+    await PersonalWashTactical.search(ctx,null,route=>winners.push(route),()=>{},async ()=>({route:candidate}));
+    assert.equal(winners[0].totalPills,firstWash.cost);
+    assert.deepEqual(winners[0].finalTalents.map(t=>t.id),firstWash.state.talents);
+    assert.equal(PersonalWashTactical.replay(ctx,{...candidate,finalEngineStateKey:'invalid'},154),null);
+    assert.equal(PersonalWashTactical.replay(ctx,{...candidate,pills:candidate.pills+1},154),null);
 }
 async function main() {
     // 青龙白虎 raises 54 Con above the 60 required for 五蕴皆空.
@@ -185,9 +167,16 @@ async function main() {
     checkConstructionReplay();
     checkSeedPlanner();
     await checkAdditionalBranches();
-    await checkEarlyCandidateRefinement();
+    await checkUpstreamReplay();
+    for (const save_version of [73419,73576]) {
+        const initial={...raw,save_version,tal_lucky:0};
+        const engine=PersonalWashSearch.createEngine(initial);
+        const state=engine.initialState(initial);
+        const after=engine.wash(state,[]).state;
+        assert.equal(after.bornRC>state.bornRC,save_version>=73420,'personal route must use the imported save version');
+    }
     let checks = 0;
-    const engine = new AutoWash2Engine.Engine(TALENT_DATA,raw);
+    const engine = PersonalWashSearch.createEngine(raw);
     const carrier = engine.purpleIds.find(id=>!engine.isShenmai(id) &&
         [...engine.allowed].some(low=>engine.quality(low)<4 && engine.talentType(low)===engine.talentType(id)));
     const low = [...engine.allowed].find(id=>engine.quality(id)<4 && engine.talentType(id)===engine.talentType(carrier));

@@ -7,9 +7,11 @@
         attachCount: 50,
         maxCraftCount: 5000,
         maxRefineCount: 1000,
+        refineMudBudget: 0,
         maxCraftWork: 100000,
         maxRefineWork: 2000000,
         resultLimit: 30,
+        includeBlue: false,
     });
     const TARGET_PROPERTIES = Object.freeze([
         'atk_add', 'dmg_off', 'def_ign', 'atk_extend',
@@ -58,6 +60,10 @@
         return Math.max(min, Math.min(max, number));
     }
 
+    function mangjingPerAttempt(equipLevel) {
+        return Math.max(Math.floor(finiteNumber(equipLevel) / 10), 1);
+    }
+
     function normalizeOptions(options) {
         const raw = { ...DEFAULT_OPTIONS, ...(options || {}) };
         return {
@@ -66,9 +72,11 @@
             attachCount: integerInRange(raw.attachCount, 1, 5000, DEFAULT_OPTIONS.attachCount),
             maxCraftCount: integerInRange(raw.maxCraftCount, 1, 5000, DEFAULT_OPTIONS.maxCraftCount),
             maxRefineCount: integerInRange(raw.maxRefineCount, 1, 1000, DEFAULT_OPTIONS.maxRefineCount),
+            refineMudBudget: Math.max(0, Math.trunc(finiteNumber(raw.refineMudBudget, DEFAULT_OPTIONS.refineMudBudget))),
             maxCraftWork: integerInRange(raw.maxCraftWork, 1, 500000, DEFAULT_OPTIONS.maxCraftWork),
             maxRefineWork: integerInRange(raw.maxRefineWork, 1, 10000000, DEFAULT_OPTIONS.maxRefineWork),
             resultLimit: integerInRange(raw.resultLimit, 1, 100, DEFAULT_OPTIONS.resultLimit),
+            includeBlue: raw.includeBlue === true,
         };
     }
 
@@ -154,6 +162,46 @@
             if (maximum > 0) reference[prop] = maximum;
             return reference;
         }, {});
+    }
+
+    const partRefinementReferenceCache = new Map();
+    function partRefinementReference(data, part, prop, fallback = 0) {
+        const key = `${Number(part)}::${prop}`;
+        if (partRefinementReferenceCache.has(key)) return partRefinementReferenceCache.get(key);
+        let maximum = 0;
+        AUTO_PAPER_IDS.forEach(id => {
+            const paper = data && data.papers && data.papers[String(id)];
+            const equip = paper && data.equipment && data.equipment[String(paper.dz_equip)];
+            if (!equip || Number(equip.type) !== Number(part)) return;
+            const upgraded = data.equipment[String(equip.equ_next)] || equip;
+            maximum = Math.max(maximum, finiteNumber(theoreticalRefinementReference(upgraded, [prop])[prop]));
+        });
+        maximum = maximum || finiteNumber(fallback);
+        partRefinementReferenceCache.set(key, maximum);
+        return maximum;
+    }
+
+    function regionBonusItem(item) {
+        const value = Math.max(0, finiteNumber(item && item.value));
+        const weights = {dmg_off: 550, dmg_ref: 440, atk: 0.088, atk_add: 0.088, str: 0.55, con: 0.55, dex: 0.55, int: 0.55, mp_f: 0.88, mp_back: 2.2, def: 0.0176, def_add: 0.0176, hp: 0.0132, hp_add: 0.0132, hit: 0.044, hit_add: 0.044, speed: 0.0352, speed_add: 0.0352, dodge: 0.0264, dodge_add: 0.0264, parry: 0.0264, parry_add: 0.0264};
+        return value * finiteNumber(weights[item && item.prop]);
+    }
+    function regionBonus(region) {
+        return Math.min(12, (region || []).reduce((sum, item) => sum + regionBonusItem(item), 0));
+    }
+    function scoreEquipmentRefinement(data, equipId, prop, total, region) {
+        const equip = data && data.equipment && data.equipment[String(equipId)] || {};
+        // Grade against this equipment's own ceiling; a cross-equipment slot
+        // maximum can dwarf the current item and mark every result as "劣质".
+        const ownMaximum = finiteNumber(theoreticalRefinementReference(equip, [prop])[prop]);
+        const maximum = ownMaximum > 0 ? ownMaximum : partRefinementReference(data, equip.type, prop);
+        const baseScore = maximum > 0 ? Math.min(100, finiteNumber(total) / maximum * 100) : 0;
+        const bonus = regionBonus(region);
+        const finalScore = Math.min(100, baseScore + bonus);
+        const grade = prop === 'mp_back' || maximum <= 0
+            ? '候选'
+            : finalScore >= 96 ? '神器' : finalScore >= 91 ? '极品' : '候选';
+        return {baseScore, bonus, finalScore, grade};
     }
 
     function craftedMJSeedFromMakeResult(result, paperId) {
@@ -277,7 +325,7 @@
         return v / coef;
     }
 
-    function collectSlotMaxima(items, targetProp) {
+    function collectSlotMaxima(items, targetProp, maxMud) {
         const maxima = { 1: null, 2: null, 3: null };
         items.forEach((item, zeroIndex) => {
             const slot = finiteNumber(item && item.slot);
@@ -285,15 +333,17 @@
             if (slot < 1 || slot > 3 || !prop || prop.prop !== targetProp) return;
             const value = finiteNumber(prop.value, Number.NEGATIVE_INFINITY);
             if (!Number.isFinite(value)) return;
-            // 比较用「理论最大值」而不是原始值：81 之前的低系数机会，除以系数后可能一样到顶
+            // 直算路线只能按这一刀实际得到的值比较。低系数机会若能通过更早
+            // 的锁槽抬高，会由 analyzeRefinement 的预锁分支单独重放验证。
             const cumMud = finiteNumber(item && item.xl_level, 0);
+            if (maxMud > 0 && cumMud > maxMud) return;
             const theoretical = refinementTheoreticalValue(value, cumMud);
             const occurrence = {
                 index: finiteNumber(item.index, zeroIndex + 1), slot, value, cumMud, theoretical,
             };
-            if (!maxima[slot] || theoretical > maxima[slot].theoretical) {
+            if (!maxima[slot] || value > maxima[slot].value) {
                 maxima[slot] = { slot, value, theoretical, occurrences: [occurrence] };
-            } else if (theoretical === maxima[slot].theoretical) {
+            } else if (value === maxima[slot].value) {
                 maxima[slot].occurrences.push(occurrence);
             }
         });
@@ -417,34 +467,34 @@
             : { id: 3026, name: '昆吾石' };
         const price = finiteNumber(data.equipment[String(equip.id)] && data.equipment[String(equip.id)].price) || 10000;
         const segment = planItems.slice(0, cutoff);
-        const exact = segment.reduce((sum, item) => sum + Math.max(1, finiteNumber(item.cost_mult, 1)), 0);
-        // 目标全在满值区（每一刀动手前累积泥已 ≥ 80）→ 逐刀累加就是真实花费，不必估算
-        const allPastLine = segment.length > 0 && segment.every(refinementItemPastLine);
-        const estimated = allPastLine ? null : estimateRefinementLianjin(acceptIndices);
-        const lianjin = estimated != null ? estimated : exact;
+        // The preview has already replayed the exact lock sequence. Sum its actual
+        // per-attempt multipliers; estimating from keep indices misses repeated locks.
+        const lianjin = segment.reduce((sum, item) => sum + Math.max(1, finiteNumber(item.cost_mult, 1)), 0);
         return {
             mainMaterial,
             mainAmount: 5 * lianjin,
             lianjin,
             silver: Math.floor(price * 1.5) * cutoff,
             multiplierWork: lianjin,
-            estimated: estimated != null,
+            estimated: false,
         };
     }
 
-    function nextStatefulMaximum(items, targetProp, settledSlots, currentMaxima) {
-        const maxima = collectSlotMaxima(items, targetProp);
+    function nextStatefulMaximum(items, targetProp, settledSlots, currentMaxima, maxMud) {
+        const maxima = collectSlotMaxima(items, targetProp, maxMud);
         const choices = [1, 2, 3]
             .filter(slot => !settledSlots.has(slot) && maxima[slot]
-                && (!currentMaxima[slot] || maxima[slot].theoretical > currentMaxima[slot].theoretical))
+                && (!currentMaxima[slot] || maxima[slot].value > currentMaxima[slot].value))
             .flatMap(slot => maxima[slot].occurrences);
         choices.sort((a, b) => a.index - b.index || a.slot - b.slot);
         return choices[0] || null;
     }
 
-    function analyzeRefinement(bridge, equip, targetProp, count, data) {
+    function analyzeRefinementDirect(bridge, equip, targetProp, count, data, maxMud) {
         const maxima = initialSlotMaxima(equip, targetProp);
-        const settledSlots = new Set((equip.xilian_marks || []).map(Number));
+        // Marks protect slots from a reroll but do not prevent keeping the same
+        // slot again later to upgrade its value.
+        const settledSlots = new Set();
         const accepted = [];
         const plannedItems = [];
         let currentEquip = clone(equip);
@@ -453,7 +503,7 @@
 
         while (remaining > 0 && settledSlots.size < 3) {
             const previewItems = refinementPreviewItems(bridge, currentEquip, remaining);
-            const next = nextStatefulMaximum(previewItems, targetProp, settledSlots, maxima);
+            const next = nextStatefulMaximum(previewItems, targetProp, settledSlots, maxima, maxMud);
             if (!next) break;
 
             const localCutoff = next.index;
@@ -502,8 +552,7 @@
             }
         }
 
-        // 总分按「理论最大值」累加：这样 81 之前那些除以系数后一样到顶的机会才算得进来
-        const total = [1, 2, 3].reduce((sum, slot) => sum + (maxima[slot] ? maxima[slot].theoretical : 0), 0);
+        const total = [1, 2, 3].reduce((sum, slot) => sum + (maxima[slot] ? maxima[slot].value : 0), 0);
         if (!accepted.length) return { prop: targetProp, maxima, total, plan: null, previewCount: count };
         const cutoff = accepted[accepted.length - 1].index;
         const cost = refinementCost(equip, plannedItems, cutoff, data, accepted.map(item => item.index));
@@ -519,6 +568,109 @@
             },
             previewCount: count,
         };
+    }
+
+    function analyzeRefinement(bridge, equip, targetProp, count, data, maxMud) {
+        const best = analyzeRefinementDirect(bridge, equip, targetProp, count, data, maxMud);
+        if (!(count > 1)) return best;
+
+        // Search useful early keeps that raise the refinement multiplier. Without
+        // this branch, the first later maximum is selected before the optimizer can
+        // discover a lower early keep that makes that maximum attainable.
+        const earlyItems = refinementPreviewItems(bridge, equip, Math.min(count, 80));
+        const earlyInitial = initialSlotMaxima(equip, targetProp);
+        const earlyBest = { 1: earlyInitial[1]?.theoretical || 0,
+            2: earlyInitial[2]?.theoretical || 0,
+            3: earlyInitial[3]?.theoretical || 0 };
+        const prefixRecordsBySlot = { 1: [], 2: [], 3: [] };
+        earlyItems.forEach((item, index) => {
+            const slot = finiteNumber(item && item.slot);
+            const prop = item && item.prop;
+            if (slot < 1 || slot > 3 || !prop || prop.prop !== targetProp) return;
+            const level = finiteNumber(item.xl_level, 0);
+            if (level > 80) return;
+            const theoretical = refinementTheoreticalValue(prop.value, level);
+            if (theoretical > earlyBest[slot]) {
+                earlyBest[slot] = theoretical;
+                prefixRecordsBySlot[slot].push({ index: index + 1, slot, theoretical });
+            }
+        });
+        // The early scan is only a pre-lock search, not a full route enumeration.
+        // Keep the two strongest record-breakers per slot: the strongest can be the
+        // later target itself, while the preceding record is the useful preload.
+        const prefixes = [1, 2, 3].flatMap(slot => prefixRecordsBySlot[slot].slice(-2));
+
+        let selected = best;
+        const actualTotal = refinement => [1, 2, 3].reduce((sum, slot) => (
+            sum + finiteNumber(refinement && refinement.maxima && refinement.maxima[slot]
+                && refinement.maxima[slot].value, 0)
+        ), 0);
+        let selectedValue = actualTotal(best);
+        let selectedCost = finiteNumber(best && best.plan && best.plan.cost && best.plan.cost.lianjin, Infinity);
+        prefixes.forEach(prefix => {
+            const flags = Array(prefix.index).fill(false);
+            flags[prefix.index - 1] = true;
+            const firstPlan = bridge.xilianPlan(toWasmEquip(equip), flags);
+            const firstItem = (firstPlan && firstPlan.items || [])[prefix.index - 1];
+            if (!firstItem || !firstItem.accepted || finiteNumber(firstItem.slot) !== prefix.slot || !firstPlan.equip) return;
+            const prefixCost = refinementCost(equip, firstPlan.items || [], prefix.index, data, [prefix.index]);
+            if (maxMud > 0 && prefixCost.lianjin > maxMud) return;
+
+            const restCount = count - prefix.index;
+            const rest = restCount > 0
+                ? analyzeRefinementDirect(bridge, firstPlan.equip, targetProp, restCount, data, maxMud)
+                : null;
+            if (!rest || !rest.plan) return;
+            const value = finiteNumber(firstItem.prop && firstItem.prop.value);
+            const firstAccept = {
+                index: prefix.index,
+                slot: prefix.slot,
+                value,
+                prelock: true,
+                keptValue: finiteNumber((firstPlan.equip.exts || [])[prefix.slot - 1]
+                    && (firstPlan.equip.exts || [])[prefix.slot - 1].value, value),
+                cumMud: finiteNumber(firstItem.xl_level, 0),
+                theoretical: refinementTheoreticalValue(value, finiteNumber(firstItem.xl_level, 0)),
+                prop: targetProp,
+            };
+            const accepts = [firstAccept].concat((rest.plan.accepts || []).map(item => ({
+                ...item,
+                index: prefix.index + finiteNumber(item.index, 0),
+            })));
+            const routeMaxima = { ...rest.maxima };
+            accepts.forEach(item => {
+                routeMaxima[item.slot] = {
+                    slot: item.slot,
+                    value: item.value,
+                    keptValue: item.keptValue,
+                    theoretical: item.theoretical,
+                    occurrences: [{ index: item.index, slot: item.slot, value: item.value,
+                        cumMud: item.cumMud, theoretical: item.theoretical }],
+                };
+            });
+            const cost = {
+                ...rest.plan.cost,
+                lianjin: prefixCost.lianjin + finiteNumber(rest.plan.cost && rest.plan.cost.lianjin, 0),
+                mainAmount: prefixCost.mainAmount + finiteNumber(rest.plan.cost && rest.plan.cost.mainAmount, 0),
+                silver: prefixCost.silver + finiteNumber(rest.plan.cost && rest.plan.cost.silver, 0),
+                multiplierWork: prefixCost.multiplierWork + finiteNumber(rest.plan.cost && rest.plan.cost.multiplierWork, 0),
+                estimated: false,
+            };
+            const routeValue = actualTotal(rest);
+            if (value <= 0 || (maxMud > 0 && cost.lianjin > maxMud)
+                || routeValue < selectedValue || (routeValue === selectedValue && cost.lianjin >= selectedCost)) return;
+            selectedValue = routeValue;
+            selectedCost = cost.lianjin;
+            selected = {
+                ...rest,
+                maxima: routeMaxima,
+                total: rest.total,
+                plan: { ...rest.plan, accepts, accepted: accepts,
+                    cutoff: prefix.index + finiteNumber(rest.plan.cutoff, 0), cost },
+                previewCount: count,
+            };
+        });
+        return selected || best;
     }
 
     function requirePositiveInteger(value, field) {
@@ -695,6 +847,33 @@
         };
     }
 
+    function refinementActualTotal(refinement) {
+        const maxima = refinement && refinement.maxima || {};
+        const values = [1, 2, 3]
+            .map(slot => Number(maxima[slot] && maxima[slot].value))
+            .filter(Number.isFinite);
+        if (values.length) return values.reduce((sum, value) => sum + value, 0);
+        return Math.max(0, finiteNumber(refinement && refinement.total));
+    }
+
+    function costTotals(...costs) {
+        let silver = 0;
+        let lianjin = 0;
+        const addMaterial = (material, amount) => {
+            if (!material) return;
+            if (Number(material.id) === 8801 || String(material.name || '') === '连金泥') {
+                lianjin += Math.max(0, finiteNumber(amount));
+            }
+        };
+        costs.filter(Boolean).forEach(cost => {
+            silver += Math.max(0, finiteNumber(cost.silver));
+            lianjin += Math.max(0, finiteNumber(cost.lianjin));
+            (cost.materials || []).forEach(item => addMaterial(item, item.amount));
+            addMaterial(cost.mainMaterial, cost.mainAmount);
+        });
+        return { silver, lianjin };
+    }
+
     function compareCandidates(a, b) {
         return (a.craftIndex - b.craftIndex)
             || String(a.location).localeCompare(String(b.location), 'zh')
@@ -773,6 +952,7 @@
         const branchResults = [];
         const candidates = [];
         let totalPurple = 0;
+        let totalBlue = 0;
         const startedAt = Date.now();
 
         try {
@@ -791,7 +971,10 @@
                 const items = (response && response.items || []).slice(0, options.craftCount);
                 bridge.setMakeState(clone(initialMakeState));
                 const purpleItems = items.filter(item => finiteNumber(item.color) === 4);
+                const blueItems = items.filter(item => finiteNumber(item.color) === 3);
                 totalPurple += purpleItems.length;
+                totalBlue += blueItems.length;
+                const candidateItems = options.includeBlue ? purpleItems.concat(blueItems) : purpleItems;
                 const branchResult = {
                     key: branch.key,
                     npcId: meta.craftsman.id,
@@ -806,11 +989,12 @@
                     unsupportedTargetProps: plan.unsupportedTargetProps.slice(),
                     craftCount: items.length,
                     purpleCount: purpleItems.length,
+                    blueCount: blueItems.length,
                     purpleRate: items.length ? purpleItems.length / items.length : 0,
                     searchCost: craftCost(branch, items.length, data),
                 };
                 branchResults.push(branchResult);
-                for (const item of purpleItems) {
+                for (const item of candidateItems) {
                     candidates.push({ branch, branchResult, item });
                 }
                 await yieldControl();
@@ -820,7 +1004,7 @@
                 sum + source.branchResult.targetProps.length * options.refineCount
             ), 0);
             if (refineWork > options.maxRefineWork) {
-                throw new Error(`紫装较多：精炼分析需约 ${refineWork.toLocaleString()} 步，请减少图纸、属性或精炼次数`);
+                throw new Error(`候选装备较多：精炼分析需约 ${refineWork.toLocaleString()} 步，请减少图纸、属性或精炼次数`);
             }
 
             const detailed = [];
@@ -836,10 +1020,10 @@
                 const canSimulateSpecialAttach = !!(craftSpecialMaterial && craftSpecialItems.length);
                 onProgress({
                     phase: 'refine', done: candidateIndex, total: candidates.length,
-                    message: `分析紫装 ${candidateIndex + 1}/${candidates.length}：${source.branchResult.equipName} · 第 ${source.item.index} 次`,
+                    message: `分析${finiteNumber(source.item.color) === 3 ? '蓝' : '紫'}装 ${candidateIndex + 1}/${candidates.length}：${source.branchResult.equipName} · 第 ${source.item.index} 次`,
                 });
                 const refinements = source.branchResult.targetProps.map(prop => analyzeRefinement(
-                    bridge, equip, prop, options.refineCount, data,
+                    bridge, equip, prop, options.refineCount, data, options.refineMudBudget,
                 ));
                 const refinementRatingReference = theoreticalRefinementReference(
                     data.equipment[String(equip.id)],
@@ -860,6 +1044,7 @@
                     originalEquipName: rawEquip.name,
                     craftIndex: finiteNumber(source.item.index),
                     color: finiteNumber(source.item.color),
+                    qualityName: finiteNumber(source.item.color) === 3 ? '蓝' : '紫',
                     base: clone(source.item.base || {}),
                     exts: normalizePropertyList(source.item.exts),
                     region,
@@ -907,6 +1092,7 @@
                     skippedBranchCount: skippedBranches.length,
                     totalCrafts: branchResults.reduce((sum, item) => sum + item.craftCount, 0),
                     totalPurple,
+                    totalBlue,
                     candidateCount: detailed.length,
                     elapsedMs: Date.now() - startedAt,
                 },
@@ -930,6 +1116,10 @@
         supportedTargetProperties,
         theoreticalRefinementSlotMaximum,
         theoreticalRefinementReference,
+        partRefinementReference,
+        regionBonusItem,
+        regionBonus,
+        scoreEquipmentRefinement,
         craftedMJSeedFromMakeResult,
         makeResultToEquip,
         canUpgrade,
@@ -940,10 +1130,13 @@
         analyzeRefinement,
         refinementTheoreticalValue,
         estimateRefinementLianjin,
+        mangjingPerAttempt,
         specialMaterialValueRange,
         predictSpecialAttachSequence,
         buildMakeRequest,
         craftCost,
+        refinementActualTotal,
+        costTotals,
         compareCandidates,
         simulateEquipmentRoutes,
     });

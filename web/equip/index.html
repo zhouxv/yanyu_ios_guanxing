@@ -6,7 +6,7 @@
     <title>烟雨江湖 · 装备模拟器</title>
     <meta name="description" content="烟雨江湖装备打造/精炼/淬炼序列预测">
     <link rel="stylesheet" href="../shared/simulator.css">
-    <link rel="stylesheet" href="./equip.css?v=20260907n">
+    <link rel="stylesheet" href="./equip.css?v=20261124orange2">
 </head>
 <body>
     <div class="app-container equip-app">
@@ -52,6 +52,7 @@
                 <button type="button" class="tab-btn active" data-tab="make">打造</button>
                 <button type="button" class="tab-btn" data-tab="shenglian">升炼</button>
                 <button type="button" class="tab-btn" data-tab="xilian">精炼</button>
+                <button type="button" class="tab-btn" data-tab="mangjing">芒晶序列</button>
                 <button type="button" class="tab-btn" data-tab="strong">淬炼</button>
                 <button type="button" class="tab-btn" data-tab="jianwang">剑王阁</button>
             </div>
@@ -78,7 +79,7 @@
                         <input type="number" id="previewCount" min="1" max="5000" value="20">
                     </div>
                     <div class="config-group">
-                        <label>盲晶次数</label>
+                        <label>芒晶次数</label>
                         <input type="number" id="mangjingCount" min="1" max="500" value="30">
                     </div>
                 </div>
@@ -91,6 +92,15 @@
                             <option value="xiu">绣庄</option>
                             <option value="orange">橙装图纸</option>
                             <option value="all">全部</option>
+                        </select>
+                        <select id="orangeLevelFilter" style="margin-bottom: 0.35rem;" aria-label="橙装等级" hidden>
+                            <option value="">全部等级</option>
+                            <option value="100">100级</option>
+                            <option value="90">90级</option>
+                            <option value="80">80级</option>
+                            <option value="70">70级</option>
+                            <option value="60">60级</option>
+                            <option value="40">40级</option>
                         </select>
                         <select id="paperSelect"></select>
                     </div>
@@ -109,6 +119,13 @@
                         <input type="text" id="makeDefaultMark" maxlength="40" placeholder="如：紫满攻 / 备选1" autocomplete="off">
                     </div>
                 </div>
+                <div class="config-row" id="makePadGroup" hidden>
+                    <div class="config-group grow">
+                        <label>橙装序列垫装图纸</label>
+                        <select id="makePadPaperSelect"></select>
+                        <span class="meta-text">#N = 先打造所选普通图纸 N-1 次，再打造一次目标橙装；保底按存档状态续算。</span>
+                    </div>
+                </div>
                 <!-- 原「消耗估算 / 保底种子」两行提示已移除（updateMakeHints 里做了空元素保护）；
                      这一行只保留「模拟背包」统计，没有模拟打造装备时整行不显示。 -->
                 <div id="craftedBagHint" class="cost-hint" style="display:none"></div>
@@ -117,32 +134,6 @@
                 <div class="action-buttons">
                     <button id="btnPreview" class="btn btn-wash-gold" type="button">预测序列</button>
                     <button id="btnMakeOnce" class="btn btn-wash" type="button">推进并加入背包</button>
-                </div>
-            </section>
-            <section class="config-panel">
-                <div class="panel-header">
-                    <h2>装备 · 特殊材料连续附加</h2>
-                    <span class="meta-text">读取或推导装备 MJSeed，只读预测，不消耗材料</span>
-                </div>
-                <div class="config-row">
-                    <div class="config-group grow">
-                        <label>目标装备</label>
-                        <select id="specialAttachEquipSelect"></select>
-                    </div>
-                    <div class="config-group">
-                        <label>预测次数</label>
-                        <input type="number" id="specialAttachCount" min="1" max="5000" value="20">
-                    </div>
-                </div>
-                <div class="config-row">
-                    <div class="config-group grow">
-                        <label>重复附加材料</label>
-                        <select id="specialAttachMaterialSelect"></select>
-                    </div>
-                </div>
-                <div id="specialAttachHint" class="cost-hint">选择已有或模拟打造装备和材料，预测连续覆盖红词条的结果</div>
-                <div class="action-buttons">
-                    <button id="btnSpecialAttachPreview" class="btn btn-wash-custom" type="button">预测连续附加</button>
                 </div>
             </section>
             <section class="manual-panel" id="craftedBagPanel">
@@ -220,17 +211,6 @@
                 <div class="action-buttons">
                     <button id="btnXilianPreview" class="btn btn-wash-gold" type="button">预测序列</button>
                 </div>
-                <div class="mangjing-actions">
-                    <label class="stack">
-                        <span>芒晶材料</span>
-                        <select id="xilianMangjingMaterial"></select>
-                    </label>
-                    <label class="stack">
-                        <span>次数</span>
-                        <input type="number" id="xilianMangjingCount" min="1" max="5000" value="30">
-                    </label>
-                    <button id="btnXilianMangjing" class="btn btn-wash" type="button">芒晶序列</button>
-                </div>
             </section>
             <section class="manual-panel" id="xilianPlanPanel">
                 <div class="panel-header">
@@ -239,13 +219,6 @@
                 </div>
                 <p class="xilian-fresh-note">※ 适用模拟打造，其余精炼可能出现较大误差</p>
                 <div id="xilianPlanSummary" class="manual-result empty">预测后勾选「保留」查看总花费与最终属性</div>
-            </section>
-            <section class="manual-panel" id="xilianMangjingPanel" hidden>
-                <div class="panel-header">
-                    <h2>芒晶洗练</h2>
-                    <span class="meta-text">默认 30 次 · 只显示最高值与逐次结果 · 只读预测，不推进 MJSeed</span>
-                </div>
-                <div id="xilianMangjingResult" class="manual-result empty">选择装备与材料后点击「芒晶序列」</div>
             </section>
             <section class="manual-panel" id="refinedBagPanel">
                 <div class="panel-header">
@@ -256,6 +229,56 @@
                     <button id="btnExportRefinedBag" class="btn btn-wash btn-row-action" type="button" style="margin-left:auto">导出 txt</button>
                 </div>
                 <div id="refinedBagList" class="refined-bag-list empty">暂无成品装备。先「预测序列」勾选保留 → 跑「芒晶序列」→ 点「加入成品背包」</div>
+            </section>
+        </section>
+
+        <section id="panelMangjing" class="tab-panel" hidden>
+            <section class="config-panel">
+                <div class="panel-header">
+                    <h2>芒晶序列</h2>
+                    <span class="meta-text">可选存档现有装备与模拟背包装备，不要求先升炼</span>
+                </div>
+                <div class="config-row">
+                    <div class="config-group grow">
+                        <label>目标装备</label>
+                        <select id="specialAttachEquipSelect"></select>
+                    </div>
+                    <div class="config-group">
+                        <label>预测次数</label>
+                        <input type="number" id="specialAttachCount" min="1" max="5000" value="30">
+                    </div>
+                </div>
+                <div class="config-row equip-filter-row">
+                    <div class="config-group">
+                        <label>来源</label>
+                        <select id="mangjingSourceFilter">
+                            <option value="all">全部</option>
+                            <option value="equipped" selected>仅已装备</option>
+                            <option value="crafted">仅模拟打造</option>
+                        </select>
+                    </div>
+                    <div class="config-group grow">
+                        <label>文本筛选</label>
+                        <input type="search" id="mangjingTextFilter" placeholder="名称 / 标记 / 品质" autocomplete="off">
+                    </div>
+                </div>
+                <div class="config-row">
+                    <div class="config-group grow">
+                        <label>芒晶材料</label>
+                        <select id="specialAttachMaterialSelect"></select>
+                    </div>
+                </div>
+                <div id="specialAttachHint" class="cost-hint">选择装备和材料后预测芒晶序列</div>
+                <div class="action-buttons">
+                    <button id="btnXilianMangjing" class="btn btn-wash" type="button">预测芒晶序列</button>
+                </div>
+            </section>
+            <section class="manual-panel" id="xilianMangjingPanel">
+                <div class="panel-header">
+                    <h2>预测结果</h2>
+                    <span class="meta-text">只读预测，不推进 MJSeed；消耗按装备等级计算</span>
+                </div>
+                <div id="xilianMangjingResult" class="manual-result empty">选择装备与材料后点击「预测芒晶序列」</div>
             </section>
         </section>
 
@@ -405,7 +428,7 @@
                         <option value="">全部</option>
                     </select>
                 </label>
-                <label>盲晶≥
+                <label>芒晶≥
                     <input type="number" id="makeFilterMangjing" min="0" step="0.1" placeholder="" title="按表格显示值输入：武器输 5.5（=5.5%），防具输 16" style="width: 5.5rem;">
                 </label>
                 <label class="check-all-label" title="只勾选当前页可见的行">
@@ -473,12 +496,13 @@
 
     <script src="../shared/equip_data.js?v=20260930web"></script>
     <script src="../shared/wasm_data.js"></script>
-    <script src="../shared/core_glue.js?v=20260930web"></script>
+    <script src="../shared/core_glue.js?v=20261124orange1"></script>
     <script src="../shared/pako.min.js"></script>
     <script src="../shared/sql-wasm.js"></script>
     <script src="../shared/sql-wasm-embed.js"></script>
     <script src="../shared/save_decrypt.js"></script>
     <script src="../shared/archive_state.js"></script>
-    <script src="equip.js?v=20261116beta1"></script>
+    <script src="../shared/equip_auto_optimizer.js?v=20261127routefix1"></script>
+    <script src="equip.js?v=20261125mangjing1"></script>
 </body>
 </html>

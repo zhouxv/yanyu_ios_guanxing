@@ -16,7 +16,8 @@ temporary = tempfile.TemporaryDirectory()
 window = MainWindow(Store(temporary.name), ROOT / 'web')
 window.show()
 pages = ['wash/index.html', 'equip/index.html', 'hengshan/index.html',
-         'role/index.html', 'role/status.html', 'auto/index.html', 'guishi/index.html']
+         'role/index.html', 'role/status.html', 'auto/index.html',
+         'planner/index.html', 'drop/index.html', 'guishi/index.html']
 results = []
 SCRIPT = r'''JSON.stringify((()=>{
     try {
@@ -47,9 +48,13 @@ SCRIPT = r'''JSON.stringify((()=>{
     select.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
     if (select.value !== '21' || changes !== 2) fail('Keyboard confirmation failed');
     select.remove();
-    const budget = document.getElementById('w2Budget');
-    if (budget && budget.value !== '5000') fail('Wash2 default budget mismatch: expected 5000, got ' + budget.value);
-    if (budget && document.querySelector('#autoWash2ModePanel [id^="anchor"]')) fail('Anchor control leaked into Wash2 UI');
+    const wash2Panel = document.getElementById('autoWash2ModePanel');
+    if (wash2Panel) {
+        if (document.getElementById('w2Budget')) fail('Wash2 budget input should be fixed at 1,000,000');
+        const budgetNotice = document.getElementById('w2BudgetNotice');
+        if (!budgetNotice || !budgetNotice.textContent.includes('100 万丹')) fail('Wash2 fixed budget notice missing');
+        if (wash2Panel.querySelector('[id^="anchor"]')) fail('Anchor control leaked into Wash2 UI');
+    }
     const guide = document.querySelector('.ghost-guide');
     if (guide && !guide.open) fail('Ghost guide not expanded');
     return {ok:true};
@@ -76,7 +81,7 @@ def loaded(ok):
 
 def next_page():
     if not pages:
-        print('PASS: dropdown hover/scroll never commits; click/keyboard confirm once; Escape cancels; default budget 5000; guide expanded; no Wash2 anchor controls (%d pages)' % len(results), flush=True)
+        print('PASS: dropdown hover/scroll never commits; click/keyboard confirm once; Escape cancels; Wash2 budget fixed at 1000000 with no input; guide expanded; no Wash2 anchor controls (%d pages)' % len(results), flush=True)
         window.close()
         app.exit(0)
         return

@@ -106,7 +106,7 @@
                     for (let j = 0; j < 4000 && heads.length < 3; j++) {
                         const [id, next] = engine.draw(cursor, true);
                         cursor = next;
-                        if (engine.allowed.has(id) && !state.talents.includes(id)) heads.push(id);
+                        if (engine.allowedAtState(id,state) && !state.talents.includes(id)) heads.push(id);
                     }
                     if (!heads.some(id => ids.includes(id) && !held.includes(id))) { conflict = null; break; }
                     exchange(pos, keep); acted = true;

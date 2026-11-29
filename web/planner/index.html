@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>烟雨江湖 · 装备规划</title>
+    <meta name="description" content="按连金泥预算规划90级蓝紫装备打造与精炼结果">
+    <link rel="stylesheet" href="../shared/simulator.css">
+    <link rel="stylesheet" href="./planner.css">
+</head>
+<body>
+    <div class="app-container planner-app">
+        <header class="app-header">
+            <h1>装备规划</h1>
+            <p class="subtitle">90级蓝紫装备 · 打造、升炼与精炼规划</p>
+            <nav class="sim-nav">
+                <a href="../index.html">首页</a><span class="nav-sep">·</span>
+                <a href="../equip/index.html">装备模拟</a><span class="nav-sep">·</span>
+                <a href="../auto/index.html">自动模拟</a><span class="nav-sep">·</span>
+                <a href="./index.html" class="active" aria-current="page">装备规划</a><span class="nav-sep">·</span>
+                <a href="../drop/index.html">虎骨掉落</a>
+            </nav>
+        </header>
+
+        <div class="planner-tool-tabs" role="tablist" aria-label="装备规划子功能">
+            <button class="planner-tool-tab is-active" type="button" role="tab" aria-selected="true" data-planner-tool="target">目标装备追踪</button>
+            <button class="planner-tool-tab" type="button" role="tab" aria-selected="false" data-planner-tool="fixed">固定打造规划</button>
+            <button class="planner-tool-tab" type="button" role="tab" aria-selected="false" data-planner-tool="standards">精炼上限与PVP精炼标准</button>
+        </div>
+
+        <main class="planner-main planner-tool-view" data-planner-view="fixed" hidden>
+            <aside class="planner-intro planner-intro-fixed">
+                <strong>固定打造规划</strong>
+                <p>把每个地点与图纸都从当前存档的同一份打造状态独立起跑，列出指定件数内的蓝装候选，以及达到神器或极品的紫装。适合比较“现在去哪里、打造哪一件”最划算，不会连续推进不同路线之间的种子。</p>
+            </aside>
+            <section class="config-panel" aria-labelledby="plannerConfigTitle">
+                <div class="feature-section-head">
+                    <div><span class="section-step">01</span><div><small>EQUIPMENT PLANNER</small><h2 id="plannerConfigTitle">规划条件</h2></div></div>
+                    <span class="local-badge">本地计算</span>
+                </div>
+                <div class="planner-config-grid">
+                    <label>连金泥预算
+                        <span class="input-with-unit"><input id="mudBudget" type="number" min="10" max="1000" value="200" inputmode="numeric"><span>个</span></span>
+                    </label>
+                    <label>每条路线打造
+                        <span class="input-with-unit"><input id="craftCount" type="number" min="1" max="500" value="20" inputmode="numeric"><span>件</span></span>
+                    </label>
+                    <button id="btnPlan" class="btn btn-primary" type="button">开始规划</button>
+                    <button id="btnCancel" class="btn btn-reset" type="button" hidden>计算完当前部位后停止</button>
+                </div>
+                <p class="field-hint">蓝装与紫装均纳入候选，并按精炼基础分与地区附加分综合评级；蓝装也可能达到极品或神器。泥预算包含升炼所需的10个连金泥和后续精炼实际消耗。每个地点与图纸均从当前存档的同一份打造状态独立推演。</p>
+                <div id="planProgress" class="planner-progress" hidden aria-live="polite">
+                    <div><span id="progressText">准备计算</span><strong id="progressPercent">0%</strong></div>
+                    <div class="planner-progress-track"><span id="progressFill"></span></div>
+                </div>
+                <p id="planMessage" class="field-hint" role="status" aria-live="polite">载入存档后即可开始规划。</p>
+            </section>
+
+            <section class="result-panel planner-results-panel" aria-labelledby="plannerResultTitle">
+                <div class="planner-result-head">
+                    <div class="planner-title-wrap"><span class="section-step">02</span><div><h2 id="plannerResultTitle">神器与极品</h2><span id="resultMeta">等待规划</span></div></div>
+                    <div class="planner-filters">
+                        <label for="partFilter">部位</label>
+                        <select id="partFilter">
+                            <option value="all">全部部位</option>
+                        </select>
+                        <label for="propertyFilter">属性</label>
+                        <select id="propertyFilter"><option value="all">全部属性</option></select>
+                        <label class="attach-only"><input id="attachOnly" type="checkbox"><span>仅附加装备</span></label>
+                    </div>
+                </div>
+                <div id="resultEmpty" class="result-empty">列出蓝装候选与达到神器或极品的紫装；蓝装不参与紫装评级，且实际泥耗不超过预算。</div>
+                <div id="resultGroups" class="planner-result-groups" aria-live="polite"></div>
+            </section>
+
+            <section class="scoring-panel" aria-labelledby="scoringTitle">
+                <div class="panel-title"><span class="section-step">03</span><h2 id="scoringTitle">评分口径</h2></div>
+                <p><strong>最终分 = 精炼基础分 + 地区附加分。</strong>精炼基础分按同部位、同精炼属性统一参考上限计算，避免不同图纸各用不同分母而出现低数值反而高分；96分起为神器，91分起为极品。</p>
+                <p>地区附加按战斗价值折算，合计最多加12分；例如2%免伤约加11分、69攻击约加6.1分、12臂力约加6.6分、10真元约加8.8分。最终分封顶100，结果卡分别列出基础分、附加分和最终分。</p>
+                <p>聚气属于离散特殊词条，不单独参与神器/极品评级。蓝装保留蓝色品质标识，但精炼数值和地区附加与紫装使用同一套综合评分，达到阈值同样可评极品或神器。只列出实际总泥耗不超过预算的精炼方案。不同地点、图纸和部位均独立推演，不会修改存档或装备模拟背包。</p>
+            </section>
+        </main>
+
+        <main class="planner-main planner-tool-view" data-planner-view="target">
+            <aside class="planner-intro planner-intro-target">
+                <strong>目标装备追踪</strong>
+                <p>先限定部位与期望属性，再从当前存档中寻找满足条件的打造路线。默认筛选极品及以上，也可改为仅神器或不限档次；蓝装与紫装按同一综合评分归档。可以按最早出现、连金泥、银两或最终评分排序。聚气仅作为特殊词条展示，不评级为神器。</p>
+            </aside>
+            <section class="config-panel" aria-labelledby="targetConfigTitle">
+                <div class="feature-section-head">
+                    <div><span class="section-step">01</span><div><small>TARGET TRACKER</small><h2 id="targetConfigTitle">追踪条件</h2></div></div>
+                    <span class="local-badge">本地计算</span>
+                </div>
+                <div class="target-config-grid">
+                    <label>装备部位<select id="targetPart"></select></label>
+                    <label>最低档次<select id="targetGrade"><option value="all">不限档次</option><option value="premium" selected>极品及以上</option><option value="artifact">仅神器</option></select></label>
+                    <label>精炼属性<select id="targetRefineProp"><option value="all">不限属性</option></select></label>
+                    <label>地区附加<select id="targetRegionProp"><option value="all">不限附加</option><option value="attached">任意地区附加</option></select></label>
+                    <label>结果排序<select id="targetSort"><option value="earliest">最早命中</option><option value="mud">连金泥最少</option><option value="silver">银两最少</option><option value="score">最终评分最高</option></select></label>
+                    <label>单件泥预算<span class="input-with-unit"><input id="targetMudBudget" type="number" min="10" max="1000" value="200" inputmode="numeric"><span>个</span></span></label>
+                    <label>每条路线打造<span class="input-with-unit"><input id="targetCraftCount" type="number" min="1" max="500" value="100" inputmode="numeric"><span>件</span></span></label>
+                    <button id="btnTargetPlan" class="btn btn-primary" type="button">开始追踪</button>
+                    <button id="btnTargetCancel" class="btn btn-reset" type="button" hidden>计算完当前路线后停止</button>
+                </div>
+                <div id="targetProgress" class="planner-progress" hidden aria-live="polite">
+                    <div><span id="targetProgressText">准备计算</span><strong id="targetProgressPercent">0%</strong></div>
+                    <div class="planner-progress-track"><span id="targetProgressFill"></span></div>
+                </div>
+                <p id="targetMessage" class="field-hint" role="status" aria-live="polite">选择目标后开始追踪。</p>
+            </section>
+            <section class="result-panel planner-results-panel" aria-labelledby="targetResultTitle">
+                <div class="planner-result-head">
+                    <div class="planner-title-wrap"><span class="section-step">02</span><div><h2 id="targetResultTitle">命中路线</h2><span id="targetMeta">等待追踪</span></div></div>
+                </div>
+                <div id="targetEmpty" class="result-empty">只展示符合全部目标条件的路线。</div>
+                <div id="targetResults" class="planner-cards" aria-live="polite"></div>
+            </section>
+        </main>
+
+        <main class="planner-main planner-tool-view" data-planner-view="standards" hidden>
+            <aside class="planner-intro planner-intro-standards">
+                <strong>基础属性参考与精炼上限</strong>
+                <p>按部位筛选并展开具体图纸查看，避免把不同图纸的上限混在一起。打造基础属性为配置推算参考；精炼为100级升炼后各图纸的词条理论上限，不代表实际序列必然可达。PVP标准图用于实战选装参考。</p>
+            </aside>
+            <section class="result-panel planner-results-panel" aria-labelledby="limitsTitle">
+                <div class="limits-toolbar">
+                    <div class="planner-title-wrap"><span class="section-step">01</span><div><h2 id="limitsTitle">按图纸查看属性参考与精炼上限</h2><span>每张图纸独立展示，不跨图纸取最高值</span></div></div>
+                    <label for="limitsPartFilter">装备部位<select id="limitsPartFilter"></select></label>
+                </div>
+                <p class="limits-note">打造参考为该图纸90级基础配置×110%，不含强化、地区及首次材料附加，也不是纯打造词条完整上限。精炼按该图纸100级升炼配置分别计算三个词条的理论满值（125%×槽位系数1、0.75、0.5；点数属性逐槽取整）。</p>
+                <div id="limitsDiagramGroups" class="limits-diagram-groups"></div>
+            </section>
+            <section class="result-panel planner-results-panel pvp-standard-panel" aria-labelledby="pvpStandardTitle">
+                <div class="planner-title-wrap"><span class="section-step">02</span><div><h2 id="pvpStandardTitle">PVP精炼标准表</h2><span>实战选装参考</span></div></div>
+                <figure class="pvp-standard-figure">
+                    <img src="./pvp-refine-standards.png" alt="PVP精炼标准表，按部位和属性列出及格、良好、优秀、极品与神装标准">
+                    <figcaption>来源：B站《丶索巴宰》</figcaption>
+                </figure>
+            </section>
+        </main>
+    </div>
+
+    <script src="../shared/equip_data.js"></script>
+    <script src="../shared/wasm_data.js"></script>
+    <script src="../shared/core_glue.js"></script>
+    <script src="../shared/pako.min.js"></script>
+    <script src="../shared/sql-wasm.js"></script>
+    <script src="../shared/sql-wasm-embed.js"></script>
+    <script src="../shared/save_decrypt.js"></script>
+    <script src="../shared/archive_state.js"></script>
+    <script src="../shared/equip_auto_optimizer.js?v=20261127routefix1"></script>
+    <script src="./planner.js?v=20261126tools1"></script>
+</body>
+</html>

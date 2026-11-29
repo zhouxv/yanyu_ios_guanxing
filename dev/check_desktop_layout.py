@@ -23,7 +23,7 @@ out = ROOT / 'build' / 'layout'
 out.mkdir(parents=True, exist_ok=True)
 pages = ['index.html', 'wash/index.html', 'equip/index.html', 'hengshan/index.html',
          'role/index.html', 'role/status.html', 'auto/index.html',
-         'guishi/index.html', 'guishi/index.html?page=hs']
+         'planner/index.html', 'drop/index.html', 'guishi/index.html', 'guishi/index.html?page=hs']
 queue = [(theme, size, page) for theme in ['dark', 'light']
          for size in [(1000, 680), (1380, 900)] for page in pages]
 results = []
@@ -42,6 +42,10 @@ SCRIPT = r'''JSON.stringify((function () {
         theme: document.documentElement.dataset.theme,
         importPanel: !!document.querySelector('.archive-import-panel'),
         modules: document.querySelectorAll('.module-card').length,
+        moduleRects: Array.from(document.querySelectorAll('.module-card')).map(function (card) {
+            var r = card.getBoundingClientRect();
+            return {width: r.width, height: r.height};
+        }),
         shop: document.querySelector('.page.active')?.id,
         shopHome: !!document.getElementById('page-home'),
         disclaimer: document.body.textContent.includes('免责声明：'),
@@ -81,9 +85,13 @@ def next_page():
             if row['page'] == 'index.html':
                 if row['scrollHeight'] > row['height'] + 1 or row['homeBottom'] > row['height'] + 1:
                     failures.append((row['size'], row['page'], 'homepage overflow'))
-                if row['importPanel'] or row['modules'] != 8:
+                if row['importPanel'] or row['modules'] != 10:
                     failures.append((row['size'], row['page'], 'homepage features'))
-            elif len(row['links']) != 9 or row['nav']['top'] < 0 or any(link['left'] < 0 or link['right'] > row['width'] + 1
+                widths = [rect['width'] for rect in row['moduleRects']]
+                heights = [rect['height'] for rect in row['moduleRects']]
+                if not widths or max(widths) - min(widths) > 1 or max(heights) - min(heights) > 1:
+                    failures.append((row['size'], row['page'], 'homepage card sizes differ'))
+            elif len(row['links']) != 11 or row['nav']['top'] < 0 or any(link['left'] < 0 or link['right'] > row['width'] + 1
                                               or link['bottom'] > row['nav']['bottom'] + 1
                                               or link['scrollWidth'] > link['clientWidth'] + 1
                                               for link in row['links']):

@@ -31,7 +31,7 @@ ticks = 0
 last_observation = {}
 
 def fail(message):
-    print(message, flush=True)
+    print(str(message).encode('ascii', 'backslashreplace').decode('ascii'), flush=True)
     window.grab().save(str(out / 'failure.png'))
     window.close()
     app.exit(1)
@@ -66,7 +66,7 @@ def received(value):
         elif stage < len(scripts) - 1:
             stage += 1
         else:
-            print('PASS: both workers, personal seven-layer search, pause/resume, bag, export and tab isolation', flush=True)
+            print('PASS: both workers, seven layers, shared supplement, pause/resume, bag, export and tab isolation', flush=True)
             window.close()
             app.exit(0)
     except Exception as error:
@@ -102,7 +102,7 @@ scripts = [r'''JSON.stringify((()=>{
         waiting:status.textContent, role:document.getElementById('w2Role').value,
         targets:document.querySelectorAll('#w2Targets [data-id]').length};
     if (JSON.stringify(state) !== w2Baseline) return {error:'New role selection mutated legacy simulator state'};
-    const b = document.getElementById('w2Budget'); b.value = 0; b.dispatchEvent(new Event('input'));
+    if (document.getElementById('w2Budget')) return {error:'Fixed Wash2 budget input is still visible'};
     document.querySelector('#autoWash2ModePanel .w2-section').scrollIntoView({block:'start'});
     return {ready:true};
 })())''', r'''JSON.stringify((()=>{
@@ -128,9 +128,8 @@ scripts = [r'''JSON.stringify((()=>{
             return {error:'Tab isolation failed: ' + panel};
     }
     if (!document.getElementById('anchorRun')) return {error:'Legacy wash controls missing'};
-    const b = document.getElementById('w2Budget'); b.value = 1; b.dispatchEvent(new Event('input'));
-    if (document.querySelector('.w2-route') || !document.getElementById('w2Export').disabled)
-        return {error:'Budget change retained stale results'};
+    if (!document.querySelector('#autoWash2ModePanel .w2-route') || document.getElementById('w2Export').disabled)
+        return {error:'Verified route result disappeared before cancellation test'};
     document.getElementById('w2Run').click(); document.getElementById('w2Stop').click();
     if (document.getElementById('w2Run').disabled || !document.getElementById('w2Stop').hidden) return {error:'Stop failed'};
     return {ready:true};
@@ -184,7 +183,7 @@ scripts.extend([r'''JSON.stringify((()=>{
     if (!el('wpResults').querySelector('details') || el('wpExport').disabled) return {error:'missing exportable result'};
     if (el('wpBag').value !== '1234' || !el('wpResults').textContent.includes('余1234 丹'))
         return {error:'Personal bag not retained in result'};
-    if (el('w2Budget').value !== '1') return {error:'modified other tabs budget'};
+    if (el('w2Budget')) return {error:'Personal budget leaked into the fixed upstream budget'};
     el('wpBudget').value=9000;
     el('wpBudget').dispatchEvent(new Event('input'));
     el('wpPreset').click();
@@ -211,6 +210,33 @@ scripts.extend([r'''JSON.stringify((()=>{
     if(JSON.stringify(state)!==w2Baseline) return {error:'modified imported simulation state'};
     return {ready:true};
 })())'''])
+
+scripts.append(r'''JSON.stringify((()=>{
+    if (window.wpSharedProbe) return window.wpSharedProbe;
+    window.wpSharedProbe = {waiting:'personal shared supplemental worker'};
+    const worker = new Worker('../shared/personal_wash_worker.js');
+    let checkedSupplement = false;
+    worker.onerror = e => {
+        worker.terminate();
+        window.wpSharedProbe = {error:e.message || 'Personal worker failed'};
+    };
+    worker.onmessage = ({data}) => {
+        if (data.progress?.tactical) checkedSupplement = true;
+        if (data.type !== 'result' && data.type !== 'error') return;
+        worker.terminate();
+        const route = data.result?.routes[0];
+        window.wpSharedProbe = data.type === 'error' ? {error:data.error}
+            : checkedSupplement && route?.verified && route.totalPills === 8 && route.totalWashes === 1
+                ? {ready:true} : {error:'Shared search did not preserve the verified personal route'};
+    };
+    worker.postMessage({type:'search',requestId:1,input:{
+        initialState:{seed:12345,born_talent_rc:7,save_version:73576,zizhi:154,role_id:10044,
+            salt:278440,role_level:100,sex:1,vip:2,role_stats:{},global_vars:{},
+            talents:[{id:271},{id:250}],tal_lucky:100000},
+        targetIds:[271,250,251],compatibleGroups:[],options:{maxTotalPills:8,maxZi:154},
+    }});
+    return window.wpSharedProbe;
+})())''')
 
 pending = False
 def tick():

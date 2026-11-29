@@ -1,5 +1,6 @@
 """Exercise the actual Qt tab, worker, replay and resume with a synthetic roster, shop and backpack."""
 import json
+import os
 import sys
 import tempfile
 import time
@@ -9,6 +10,7 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWidgets import QApplication
 
 ROOT=Path(__file__).resolve().parents[1]
+os.environ.setdefault('IOSGUANXING_DISABLE_AUTO_UPDATE','1')
 sys.path.insert(0,str(ROOT))
 from desktop.app import MainWindow
 from desktop.storage import Store

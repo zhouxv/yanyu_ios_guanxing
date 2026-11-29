@@ -3,17 +3,19 @@
 self.window = self;
 importScripts('data.js','born_talent_data.js','battle_talent_data.js','life_hedao_data.js',
     'extra_attr_data.js','equip_data.js','kongfu_data.js','../role/role.js','wash_role_context.js',
-    'wash_source_engine.js','auto_wash2_source_cache.js','auto_wash2_engine.js',
-    'auto_wash2_optimizer.js','auto_wash2_model.js','personal_wash_routes.js',
+    'sequence_rules.js','wash_route_engine.js','wash_source_engine.js',
+    'auto_wash2_model.js','personal_wash_routes.js',
     'personal_wash_search.js','personal_wash_conflict_windows.js',
     'personal_wash_seed_planner.js','personal_wash_seed_construction.js','anchor_route_planner.js',
     'personal_wash_anchor.js','personal_wash_tactical.js');
+if (typeof Worker === 'undefined') importScripts('wash_search_core.js');
+
 let active;
 self.onmessage = async ({data}) => {
     const send = (type,payload) => self.postMessage({type,requestId:data.requestId,...payload});
     if (data.type === 'inspect') {
         try {
-            const engine = new AutoWash2Engine.Engine(TALENT_DATA,data.raw);
+            const engine = PersonalWashSearch.createEngine(data.raw);
             const initial = engine.initialState(data.raw);
             send('summary',{summary:{allowed:[...engine.allowedForState(initial,initial.zizhi)],purpleIds:engine.purpleIds}});
         } catch (err) { send('error',{error:err.message}); }
@@ -21,7 +23,10 @@ self.onmessage = async ({data}) => {
     }
     if (data.type !== 'search') {
         if (!active || active.id !== data.requestId) return;
-        if (data.type === 'pause') active.paused = true;
+        if (data.type === 'pause') {
+            active.paused = true;
+            active.interruptTactical?.();
+        }
         if (data.type === 'resume') { active.paused = false; active.wake?.(); }
         return;
     }
@@ -45,6 +50,40 @@ self.onmessage = async ({data}) => {
                 await new Promise(resolve => { job.wake = resolve; });
                 job.wake = null;
                 send('resumed',{});
+            }
+        }
+        async function runTactical(raw, ids, options, report) {
+            if (typeof Worker === 'undefined') {
+                return WashSearchV2.search(raw,ids,options,{onProgress:report});
+            }
+            // Pausing a synchronous search stops its child worker. Resume the
+            // same target group, keeping routes already verified by the parent.
+            for (;;) {
+                await checkpoint();
+                const result = await new Promise((resolve,reject) => {
+                    const child = new Worker('personal_wash_tactical_worker.js');
+                    let closed = false;
+                    function close() {
+                        if (closed) return false;
+                        closed = true;
+                        child.terminate();
+                        job.interruptTactical = null;
+                        return true;
+                    }
+                    job.interruptTactical = () => { if (close()) resolve(null); };
+                    child.onmessage = ({data: reply}) => {
+                        if (closed) return;
+                        if (reply.progress) { report(reply.progress); return; }
+                        close();
+                        if (reply.error) reject(Error(reply.error));
+                        else resolve(reply.result);
+                    };
+                    child.onerror = error => {
+                        if (close()) reject(Error(error.message || '新版补搜线程无法运行'));
+                    };
+                    child.postMessage({raw,ids,options});
+                });
+                if (result !== null) return result;
             }
         }
         function accept(route) {
@@ -85,7 +124,7 @@ self.onmessage = async ({data}) => {
             const anchorCap = Math.min(opts.maxTotalPills, (best?.totalPills ?? Infinity) - 1);
             for (const _ of PersonalWashAnchor.search(ctx, anchorCap, accept, progress))
                 await checkpoint();
-            await PersonalWashTactical.search(ctx,best,accept,progress,checkpoint);
+            await PersonalWashTactical.search(ctx,best,accept,progress,runTactical);
         }
         send('result',{result:{routes:best ? [best] : [],
             noResultReason:reason || '本次搜索在当前丹数上限内尚未找到满足目标的路线。'}});
