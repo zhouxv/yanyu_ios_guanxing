@@ -69,7 +69,8 @@
     }
 
     function* iterate(ctx, cap, nearby, accept, progress, {
-        checkpoints, starts, observe, workPerLayer = starts === undefined ? WORK_PER_LAYER : WORK_PER_LAYER / 2,
+        checkpoints, starts, observe, carryPurple = false, minimumExchangePads = 0,
+        workPerLayer = starts === undefined ? WORK_PER_LAYER : WORK_PER_LAYER / 2,
     } = {}) {
         const {engine, startState, targetIds, compatibleGroups = [], options} = ctx;
         const {actionWash, actionOpen, actionReplace, traceAppend, routeFromNode} = root.PersonalWashRoutes;
@@ -98,10 +99,11 @@
                 yield node;
             }
         }
-        function windowLength(node, lockCount) {
+        function windowLength(node, lockCount, minimum = 0) {
             const cost = engine.at(node.state.zizhi).eat + Math.max(0, 2 * lockCount - 1);
             const affordable = Math.max(0, Math.floor((ceiling - node.cost) / cost));
-            return Math.ceil(Math.sqrt(affordable) * slots(node.state));
+            const window = Math.ceil(Math.sqrt(affordable) * slots(node.state));
+            return minimum ? Math.min(affordable,Math.max(window,minimum)) : window;
         }
         function finish(node) {
             if (node.cost > ceiling) return false;
@@ -173,6 +175,10 @@
                 const retained = held.filter(id => node.state.talents.includes(id));
                 retainTargets(node, retained);
                 if (retained.length) keep(node, retained);
+                if (carryPurple && retained.length < slots(node.state) - 1) {
+                    const support = node.trace.action.addedId;
+                    if (!wanted.has(support) && !retained.includes(support)) keep(node,[...retained,support]);
+                }
                 if (pool) {
                     const {addedId, removedId} = node.trace.action;
                     const before = node.trace.previous?.action.after || startState;
@@ -199,8 +205,9 @@
             if ((windows.get(key) ?? Infinity) <= start.cost) return;
             windows.set(key, start.cost);
             const padLocks = [...new Set([...held, carrier])];
-            const protectedIds = held.filter(id => wanted.has(id) || startingLocks.includes(id));
-            const maxPad = windowLength(start, padLocks.length);
+            const protectedIds = held.filter(id => wanted.has(id) || startingLocks.includes(id) ||
+                (carryPurple && engine.quality(id) === 4));
+            const maxPad = windowLength(start, padLocks.length, minimumExchangePads);
             let node = start;
             for (let n = 0; n <= maxPad && node.cost <= ceiling && !expired(); n++) {
                 const pos = node.state.talents.indexOf(carrier);
