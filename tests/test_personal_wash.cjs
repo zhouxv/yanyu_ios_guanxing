@@ -104,6 +104,212 @@ function checkSeedPlanner() {
     assert.equal(verified.totalWashes,personal.washes);
     assert.equal(plan(ids,{...params,budget:personal.cost-1}),null);
 }
+function checkContinuedCheckpoints() {
+    // The first step swaps a purple for the same name. It leaves no goal
+    // in the field, but its new luck seed is part of the later route.
+    const carrier = 264;
+    const cases = [
+        {seed:454,goal:262,cap:3,maxZi:153,slots:[3]},
+        {seed:454,goal:262,cap:2,maxZi:153},
+        {seed:1150,goal:268,cap:5,maxZi:154,slots:[3,4]},
+        {seed:1150,goal:268,cap:4,maxZi:154},
+        {seed:1150,goal:268,cap:5,maxZi:153},
+    ];
+    for (const {seed,goal,cap,maxZi,slots} of cases) {
+        const initial = {...raw,seed,tal_lucky:0,luck_seed:118,luck_seed_inited:true,
+            talents:[184,211,carrier].map(id=>({id}))};
+        const ctx = PersonalWashSearch.context(input(initial,[goal],[],cap,maxZi));
+        const next = PersonalWashRoutes.actionReplace(ctx.engine,ctx.startState,2,'test',[211]);
+        assert.equal(next.action.addedId,carrier);
+        assert.notEqual(next.state.luckSeed,ctx.startState.luckSeed);
+        assert.equal(PersonalWashSearch.goal(ctx,next.state),null);
+        const checkpoint = {state:next.state,cost:0,trace:PersonalWashRoutes.traceAppend(null,next.action)};
+        const pool = PersonalWashConflictWindows.createCheckpointPool(ctx);
+        pool.remember(checkpoint,[],'same-name',carrier);
+        const starts = pool.starts(cap);
+        assert(starts.some(node=>node.held.length===0));
+        assert(starts.some(node=>node.held.includes(carrier)));
+        let route;
+        for (const _ of PersonalWashConflictWindows.iterate(ctx,cap,false,r=>{route=r;},()=>{},{starts})) {}
+        if (slots) {
+            assert.equal(route?.totalPills,cap);
+            assert.deepEqual(route.slotPath,slots);
+            assert.equal(route.exchangeCount,1);
+            assert.equal(route.totalWashes,1);
+            assert(route.verified);
+        } else {
+            assert.equal(route,undefined);
+        }
+    }
+}
+
+async function checkFourthAllocation() {
+    const required = [271,272,250], choices = [264,268,269];
+    const ctx = PersonalWashSearch.context(input(raw,required,[choices],80,154));
+    const portfolio = PersonalWashCompatible.create(ctx);
+    const add = (zizhi,talents,cost) =>
+        portfolio.observe({state:{...ctx.startState,zizhi,talents},cost,trace:{}});
+    add(153,[264],12);
+    add(154,[271,272,268],30);
+    add(154,[271,250],17);
+    add(154,[271,264],21);
+    add(154,[271,272,264],50);
+    add(154,[271,250,269],75);
+    const probes = [], tails = [], real = global.PersonalWashConflictWindows;
+    const routes = global.PersonalWashRoutes;
+    // Isolate the allocator from the draws. Waiting here should consume the
+    // simulated price and leave each candidate's held goals unchanged.
+    global.PersonalWashRoutes = {...routes, actionWash(engine,state,keep) {
+        const cost = engine.at(state.zizhi).eat + Math.max(0, 2*keep.length-1);
+        return {state,action:{cost}};
+    }};
+    global.PersonalWashConflictWindows = {
+        *iterate(searchCtx,cap,_nearby,_accept,_report,settings) {
+            probes.push({id:searchCtx.targetIds.at(-1),cap,starts:settings.starts,work:settings.workPerLayer});
+            yield;
+        },
+    };
+    try {
+        await portfolio.search({totalPills:70},()=>assert.fail('unexpected route'),()=>{},async ()=>{},
+            async (raw,ids,options)=>{tails.push({raw,ids,options});return {route:null};});
+    } finally {
+        global.PersonalWashConflictWindows=real;
+        global.PersonalWashRoutes=routes;
+    }
+    assert.deepEqual(probes.map(job=>job.id),choices);
+    assert(probes.every(job=>job.cap===69 && job.work===probes[0].work));
+    assert(probes[0].starts.some(node=>node.state.zizhi===153 && node.held.includes(264)));
+    assert(probes[0].starts.some(node=>node.cost===21 && node.held.includes(264)));
+    assert(probes.every(job=>job.starts.every(node=>node.cost<=job.cap)));
+    assert.deepEqual(tails.map(job=>job.ids.at(-1)),choices);
+    assert.equal(tails[1].options.budget,69-30);
+    assert(tails[1].raw.talents.some(t=>t.id===268 && t.locked));
+    const cold = [];
+    const incumbent = {totalPills:70,finalTalents:required.concat(269).map(id=>({id}))};
+    await PersonalWashTactical.search(ctx,incumbent,()=>assert.fail('unexpected route'),()=>{},
+        async (_raw,ids,options)=>{cold.push({ids,options});return {route:null};});
+    assert.equal(cold.length,choices.length);
+    assert(cold.every(job=>job.options.limits.maxWashSteps===cold[0].options.limits.maxWashSteps));
+}
+
+function checkPityStarts() {
+    const initial = {...raw, seed:46, tal_lucky:0, talents:[184,211,174].map(id=>({id}))};
+    const engine = PersonalWashSearch.createEngine(initial);
+    initial.tal_lucky = engine.at(153).pity - 3;
+    const budget = 22;
+    const ctx = PersonalWashSearch.context(input(initial,[271,272,250],[],budget,153));
+    const search = PersonalWashPity.collect(ctx,budget,()=>{});
+    let result;
+    do { result = search.next(); } while (!result.done);
+    const starts = result.value;
+    assert(starts.length > 1);
+    const decisions = new Set();
+    for (const start of starts) {
+        const recorded = [];
+        for (let trace = start.trace; trace; trace = trace.previous) recorded.push(trace.action);
+        let state = ctx.startState, spent = 0;
+        for (const action of recorded.reverse()) {
+            decisions.add(action.keepIds.length);
+            assert(action.keepIds.length <= 1);
+            const next = PersonalWashSearch.apply(ctx,state,{type:'wash',keep:action.keepIds});
+            spent += next.action.cost;
+            state = next.state;
+        }
+        assert.equal(spent,start.cost);
+        assert(spent <= budget && state.luckSeed != null);
+        assert.equal(WashSourceEngine.stateKey(state),WashSourceEngine.stateKey(start.state));
+    }
+    assert.deepEqual(decisions,new Set([0,1]));
+    assert.deepEqual(PersonalWashPity.collect(ctx,2,()=>{}).next(),{done:true,value:[]});
+}
+
+function checkPriorityFinish() {
+    const initial = {...raw,zizhi:154,luck_seed:118,luck_seed_inited:true,
+        talents:[211,184,171,264].map(id => ({id}))};
+    const ctx = PersonalWashSearch.context(input(initial,[184,171,271],[],0,154));
+    const start = {state:ctx.startState,cost:0,trace:null};
+    assert.equal(PersonalWashSearch.missing(ctx,start.state),1);
+    const prefix = PersonalWashSearch.finishByExchange(ctx,start,[184,171],4);
+    assert.equal(prefix.checked,4);
+    assert.equal(prefix.node,undefined);
+    const complete = PersonalWashSearch.finishByExchange(ctx,start,[184,171],5);
+    assert.equal(complete.checked,5);
+    const route = PersonalWashRoutes.routeFromNode(ctx,complete.node);
+    assert.ok(route.verified);
+    assert.equal(route.totalPills,0);
+    assert.equal(route.exchangeCount,5);
+    assert.deepEqual(PersonalWashSearch.reference(ctx,report(route)).finalState,route.finalState);
+}
+
+function checkThreeTargetReverseSearch() {
+    const initial = {...raw,seed:118,tal_lucky:0,luck_seed:118,luck_seed_inited:true};
+    const options = PersonalWashTactical.boundedOptions(2000,12000,true);
+    options.runtime.reverseTailOrders = 2;
+    const result = WashSearchV2.search(initial,[271,272,250],options);
+    assert(result.metrics.reverseTailOrders > 0);
+}
+
+function checkRefineCost() {
+    const ordinary = 211;
+    const initial = {...raw,talents:[{id:ordinary}]};
+    const engine = PersonalWashSearch.createEngine(initial);
+    const expensive = engine.wash(engine.initialState(initial),[0]);
+    const target = expensive.state.talents.find(id => engine.quality(id) === 4);
+    assert(target);
+    const job = input(initial,[target],[],expensive.cost,153);
+    const ctx = PersonalWashSearch.context(job);
+    const incumbent = PersonalWashSearch.route(ctx,[{type:'wash',keep:[ordinary]}],'fixture');
+    let improvement;
+    for (const _ of PersonalWashRefine.search(ctx,incumbent,route => {improvement=route;},()=>{})) {}
+    assert(improvement?.verified);
+    assert.equal(improvement.totalPills,incumbent.totalPills - 1);
+    assert.equal(PersonalWashSearch.reference(ctx,report(improvement)).totalPills,improvement.totalPills);
+}
+
+async function checkBridgeChoices() {
+    const carrier = 264;
+    const initial = {...raw,zizhi:154,luck_seed:118,luck_seed_inited:true,
+        talents:[211,184,171,carrier].map(id => ({id}))};
+    const ctx = PersonalWashSearch.context(input(initial,[271,272,250],[],80,154));
+    const swapped = PersonalWashRoutes.actionReplace(ctx.engine,ctx.startState,3,'fixture',[211]);
+    assert.equal(swapped.action.addedId,carrier);
+    const point = {state:swapped.state,cost:0,trace:PersonalWashRoutes.traceAppend(null,swapped.action)};
+    const bridge = PersonalWashBridge.create(ctx);
+    bridge.remember({...point,cost:89},[],'same-name',carrier);
+    bridge.remember(point,[],'same-name',carrier);
+    const jobs = [];
+    await bridge.search({totalPills:70},()=>assert.fail('unexpected improvement'),()=>{},async()=>{},
+        async (start,ids,options) => {
+            jobs.push({ids,options,carried:start.talents.some(t => t.id === carrier && t.locked)});
+            return {route:null};
+        });
+    assert.equal(jobs.length,2);
+    assert.deepEqual(new Set(jobs.map(job => job.carried)),new Set([true,false]));
+    assert(jobs.every(job => job.options.budget === 69 && job.options.runtime.chainSearch));
+}
+
+function checkFourthWarmReplay() {
+    const held = [271,250];
+    const initial = {...raw,zizhi:154,talents:held.map(id=>({id}))};
+    const engine = PersonalWashSearch.createEngine(initial);
+    const next = PersonalWashRoutes.actionWash(engine,engine.initialState(initial),held,'test');
+    const third = next.state.talents.find(id=>!held.includes(id) && engine.quality(id)===4);
+    assert.ok(third);
+    const ctx = PersonalWashSearch.context(input(initial,[...held,third],[],next.action.cost,154));
+    const prefix = {state:next.state,held,cost:next.action.cost,trace:PersonalWashRoutes.traceAppend(null,next.action)};
+    const warmRaw = PersonalWashTactical.rawAt(ctx,prefix);
+    const key = WashSourceEngine.stateKey;
+    assert.equal(key(engine.initialState(warmRaw)),key(next.state));
+    const tail = {steps:[],washes:0,pills:0,finalEngineStateKey:key(next.state)};
+    const route = PersonalWashTactical.replay(ctx,tail,154,prefix);
+    assert.ok(route?.verified);
+    assert.equal(route.totalPills,prefix.cost);
+    assert.equal(route.totalWashes,1);
+    assert.equal(PersonalWashTactical.replay(ctx,{...tail,pills:1},154,prefix),null);
+    const belowBudget = {...ctx,options:{...ctx.options,maxTotalPills:prefix.cost-1}};
+    assert.equal(PersonalWashTactical.replay(belowBudget,tail,154,prefix),null);
+}
+
 async function checkAdditionalBranches() {
     const initial = {...raw,talents:[{id:271}]};
     const engine = PersonalWashSearch.createEngine(initial);
@@ -153,6 +359,14 @@ async function checkUpstreamReplay() {
     assert.equal(PersonalWashTactical.replay(ctx,{...candidate,pills:candidate.pills+1},154),null);
 }
 async function main() {
+    checkContinuedCheckpoints();
+    await checkFourthAllocation();
+    checkPityStarts();
+    checkPriorityFinish();
+    checkThreeTargetReverseSearch();
+    checkRefineCost();
+    await checkBridgeChoices();
+    checkFourthWarmReplay();
     // 青龙白虎 raises 54 Con above the 60 required for 五蕴皆空.
     const thresholdRole = {ID:1, Type:1, Sex:1, Level:100, ZiZhi:154, BornCon:54, Talents:[]};
     for (const [talents, eligible] of [[[],false],[[252],true]]) {

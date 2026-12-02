@@ -227,7 +227,9 @@
                 if (data.requestId !== id || request !== id) return;
                 if (data.type === 'progress') {
                     const p = data.progress;
-                    if (p.layer != null) showProgress('策略搜索中 · 第 ' + p.layer + ' / ' + p.layers + ' 层',
+                    if (p.continuation) showProgress('置换后续洗与开槽 · 第 ' + p.layer + ' / ' + p.layers + ' 层',
+                        '从已保留的状态继续找路，本层已试洗 ' + p.washes.toLocaleString() + ' 次。');
+                    else if (p.layer != null) showProgress('策略搜索中 · 第 ' + p.layer + ' / ' + p.layers + ' 层',
                         '第 ' + p.pass + ' / ' + p.passes + ' 轮 · ' + p.method + ' · 本层已试洗 ' + p.washes.toLocaleString() + ' 次');
                     else if (p.construction) showProgress('正在比较首次置换',p.message);
                     else if (p.sameName) showProgress('正在比较同名置换',p.message);

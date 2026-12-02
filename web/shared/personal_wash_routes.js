@@ -1,6 +1,7 @@
 /* Personal route replay and export; uses the upstream engine for every draw. */
 (function (root) {
     'use strict';
+    const traces = new WeakMap();
     function numeric(value, fallback = 0) {
         const result = Number(value);
         return Number.isFinite(result) ? result : fallback;
@@ -201,6 +202,7 @@
             cumulativeTalentBars, after: { talents: stateTalentNames(ctx.engine, node.state, ctx.targetIds) },
         });
         const available = ctx.hasBagPills ? ctx.bagPills : null;
+        traces.set(steps, node.trace);
         return {
             kind: 'source-bounded-tactical', verified: true, verifiedOptimal: false,
             branchId: `source-bounded-${node.serial}`,
@@ -231,5 +233,6 @@
         };
     }
 
-    root.PersonalWashRoutes = Object.freeze({actionWash, actionReplace, actionOpen, traceAppend, routeFromNode});
+    const traceFor = route => traces.get(route.steps);
+    root.PersonalWashRoutes = Object.freeze({actionWash, actionReplace, actionOpen, traceAppend, routeFromNode, traceFor});
 })(self);

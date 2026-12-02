@@ -6,8 +6,9 @@ importScripts('data.js','born_talent_data.js','battle_talent_data.js','life_heda
     'sequence_rules.js','wash_route_engine.js','wash_source_engine.js',
     'auto_wash2_model.js','personal_wash_routes.js',
     'personal_wash_search.js','personal_wash_conflict_windows.js',
-    'personal_wash_seed_planner.js','personal_wash_seed_construction.js','anchor_route_planner.js',
-    'personal_wash_anchor.js','personal_wash_tactical.js');
+    'personal_wash_seed_planner.js','personal_wash_seed_construction.js','personal_wash_pity.js','anchor_route_planner.js',
+    'personal_wash_anchor.js','personal_wash_tactical.js','personal_wash_compatible.js',
+    'personal_wash_bridge.js','personal_wash_refine.js');
 if (typeof Worker === 'undefined') importScripts('wash_search_core.js');
 
 let active;
@@ -104,6 +105,13 @@ self.onmessage = async ({data}) => {
         if (!PersonalWashSearch.fitsSlots(ctx)) reason = '所选槽数不足以容纳目标。';
         else if (best?.totalPills !== 0) {
             send('phase',{phase:'strategy'});
+            const compatible = PersonalWashCompatible.create(ctx);
+            const bridge = PersonalWashBridge.create(ctx);
+            const observe = (node, held, event, support) => {
+                compatible?.observe(node);
+                bridge?.remember(node,held,event,support);
+            };
+            const checkpoints = PersonalWashConflictWindows.createCheckpointPool(ctx,observe);
             const caps = [];
             if (input.hasBagPills && input.bagPills > 0 && input.bagPills < opts.maxTotalPills)
                 caps.push({nearby:true,cap:input.bagPills});
@@ -115,7 +123,24 @@ self.onmessage = async ({data}) => {
                 if (nearby && searchCap === previousCap) continue;
                 previousCap = searchCap;
                 const runner = PersonalWashConflictWindows.iterate(ctx, searchCap, nearby, accept,
-                    info => progress({...info,pass:index + 1,passes:caps.length}));
+                    info => progress({...info,pass:index + 1,passes:caps.length}), {checkpoints});
+                for (const _ of runner) await checkpoint();
+            }
+            const pityCap = Math.min(opts.maxTotalPills, (best?.totalPills ?? Infinity) - 1);
+            const pity = PersonalWashPity.collect(ctx, pityCap, progress);
+            let landing = pity.next();
+            while (!landing.done) {
+                await checkpoint();
+                landing = pity.next();
+            }
+            if (landing.value.length) {
+                for (const node of landing.value) observe(node,node.held,'pity');
+                const runner = PersonalWashConflictWindows.iterate(ctx, pityCap, false, route => {
+                    route.strategyLabel = '保底前短锁与后续洗脉';
+                    accept(route);
+                }, info => progress({...info, method:'保底前短锁后的续洗'}), {
+                    starts:landing.value, observe, workPerLayer:150000,
+                });
                 for (const _ of runner) await checkpoint();
             }
             const ceiling = Math.min(opts.maxTotalPills, (best?.totalPills ?? Infinity) - 1);
@@ -125,6 +150,16 @@ self.onmessage = async ({data}) => {
             for (const _ of PersonalWashAnchor.search(ctx, anchorCap, accept, progress))
                 await checkpoint();
             await PersonalWashTactical.search(ctx,best,accept,progress,runTactical);
+            const remainingCap = Math.min(opts.maxTotalPills, (best?.totalPills ?? Infinity) - 1);
+            const starts = checkpoints.starts(remainingCap);
+            if (starts.length) {
+                const runner = PersonalWashConflictWindows.iterate(ctx, remainingCap, false, accept, progress,
+                    {starts,observe});
+                for (const _ of runner) await checkpoint();
+            }
+            if (compatible) await compatible.search(best,accept,progress,checkpoint,runTactical);
+            if (bridge) await bridge.search(best,accept,progress,checkpoint,runTactical);
+            for (const _ of PersonalWashRefine.search(ctx,best,accept,progress)) await checkpoint();
         }
         send('result',{result:{routes:best ? [best] : [],
             noResultReason:reason || '本次搜索在当前丹数上限内尚未找到满足目标的路线。'}});

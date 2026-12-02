@@ -91,6 +91,45 @@
         if (anchor != null) keep.push(anchor);
         return keep;
     }
+
+    function missing(ctx, state) {
+        const {talents} = state;
+        let count = ctx.targetIds.filter(id => !talents.includes(id)).length;
+        for (const group of ctx.compatibleGroups || []) {
+            if (!group.some(id => talents.includes(id))) count++;
+        }
+        return count;
+    }
+
+    // Check the zero-pill exits first when the current field lacks one goal.
+    // The same purple name can return with a different luck seed.
+    function finishByExchange(ctx, start, held, limit = 16) {
+        const {engine} = ctx;
+        const positions = engine.replaceablePositions(start.state, start.state.talents);
+        if (!positions.length || limit <= 0) return {checked:0};
+        const queue = [start];
+        const keyOf = root.WashSourceEngine.stateKey;
+        const seen = new Set([keyOf(start.state)]);
+        let checked = 0;
+        for (const node of queue) {
+            const {state} = node;
+            const exits = node === start ? positions : engine.replaceablePositions(state, state.talents);
+            for (const pos of exits) {
+                if (checked >= limit) return {checked};
+                const locks = exchangeLocks(engine, state, pos, held);
+                const result = actions().actionReplace(engine, state, pos, 'finish-exchange', locks);
+                checked++;
+                const key = keyOf(result.state);
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const next = {state:result.state, cost:node.cost,
+                    trace:actions().traceAppend(node.trace, result.action)};
+                if (goal(ctx, next.state)) return {checked, node:next};
+                queue.push(next);
+            }
+        }
+        return {checked};
+    }
     function route(ctx, moves, kind) {
         let state = ctx.startState, cost = 0, trace = null;
         for (const move of moves) {
@@ -181,5 +220,7 @@
         if (!best) throw firstError || Error('参考路线为空');
         return best;
     }
-    root.PersonalWashSearch = Object.freeze({createEngine,context,goal,fitsSlots,apply,exchangeLocks,route,reference});
+    root.PersonalWashSearch = Object.freeze({
+        createEngine, context, goal, fitsSlots, apply, exchangeLocks, missing, finishByExchange, route, reference,
+    });
 })(self);
