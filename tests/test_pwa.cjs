@@ -81,20 +81,15 @@ assert.ok(fs.existsSync(
     path.join(root, 'awash/browser/checkpoint_worker_entry.js')
 ));
 
-const workflow = fs.readFileSync(
-    path.join(root, '.github/workflows/deploy-pages.yml'), 'utf8'
+assert.equal(
+    fs.existsSync(path.join(root, '.github/workflows/deploy-pages.yml')),
+    false,
+    'the desktop fork must keep the Pages deployment workflow removed'
 );
-assert.match(workflow, /actions\/deploy-pages@v4/);
-assert.match(workflow, /assets\/iosGuanxing\.png/);
-assert.match(workflow, /node dev\/build_awash_browser\.mjs/);
-assert.match(workflow, /awash\/\*\*/);
-assert.match(workflow, /GITHUB_SHA/);
-assert.doesNotMatch(workflow, /codex\/release-v3\.1\.0/,
-    'the private test branch must not attempt a Pages deployment');
 
 const packageJson = JSON.parse(fs.readFileSync(
     path.join(root, 'package.json'), 'utf8'
 ));
 assert.equal(packageJson.scripts['serve:pwa'], 'node dev/serve_pwa.mjs');
 
-console.log('PWA manifest, bootstrap, cache and deployment tests passed');
+console.log('PWA manifest, bootstrap, cache and desktop workflow tests passed');

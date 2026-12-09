@@ -20,7 +20,7 @@
     async function verify(ctx, entry, initial, goal, moves, final, checkpoint=async()=>{}){
         const replay=ctx.replay(initial,moves,goal,final);
         const w=await manual();await checkpoint();const d=w.document, el=id=>d.getElementById(id);
-        w.HengshanShopState.loadCandidates([core.clone(entry.s)],null);
+        w.HengshanShopState.loadReplayCandidate(core.clone(entry.s));
         w.dispatchEvent(new w.CustomEvent('hengshan-shop-bag-changed',{detail:{preferredKey:entry.key}}));
         el('btnResetStudent').click();
         let expected=initial;
