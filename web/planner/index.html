@@ -7,6 +7,7 @@
     <meta name="description" content="按连金泥预算规划90级蓝紫装备打造与精炼结果">
     <link rel="stylesheet" href="../shared/simulator.css">
     <link rel="stylesheet" href="./planner.css">
+    <link rel="stylesheet" href="./personal-planner.css">
 </head>
 <body>
     <div class="app-container planner-app">
@@ -25,6 +26,7 @@
         <div class="planner-tool-tabs" role="tablist" aria-label="装备规划子功能">
             <button class="planner-tool-tab is-active" type="button" role="tab" aria-selected="true" data-planner-tool="target">目标装备追踪</button>
             <button class="planner-tool-tab" type="button" role="tab" aria-selected="false" data-planner-tool="fixed">固定打造规划</button>
+            <button class="planner-tool-tab" type="button" role="tab" aria-selected="false" data-planner-tool="personal" aria-controls="personalPlanner">多部位打造（自用）</button>
             <button class="planner-tool-tab" type="button" role="tab" aria-selected="false" data-planner-tool="standards">精炼上限与PVP精炼标准</button>
         </div>
 
@@ -117,6 +119,172 @@
             </section>
         </main>
 
+        <main class="planner-main planner-tool-view personal-planner" id="personalPlanner" data-planner-view="personal" hidden>
+            <section class="config-panel" aria-labelledby="personalTitle">
+                <div class="personal-heading">
+                    <div>
+                        <h2 id="personalTitle">打造目标</h2>
+                        <p class="field-hint">整组共用条件，主目标可多选。也可以单独添加部位。</p>
+                    </div>
+                    <div id="personalAddOptions" class="personal-add-actions" role="group" aria-label="添加打造目标">
+                        <button data-add-group="weapons" type="button" disabled class="btn btn-reset">＋ 武器</button>
+                        <button data-add-group="accessories" type="button" disabled class="btn btn-reset">＋ 饰品</button>
+                        <button data-add-group="armor" type="button" disabled class="btn btn-reset">＋ 防具</button>
+                        <button id="personalAdd" type="button" disabled class="btn btn-reset">＋ 单个部位</button>
+                    </div>
+                </div>
+                <form id="personalForm">
+                    <div id="personalRows" class="personal-rows"></div>
+                    <div class="personal-controls">
+                        <label>每条路线最多打造
+                            <input id="personalCount" type="number" min="1" max="500" value="20" required>
+                        </label>
+                        <label>默认单件连金泥上限
+                            <input id="personalMud" type="number" min="10" max="1000" value="200" required>
+                        </label>
+                        <div class="personal-actions">
+                            <button id="personalRun" type="submit" disabled class="btn btn-primary">开始规划</button>
+                            <button id="personalSave" type="button" disabled class="btn btn-reset">保存方案</button>
+                            <button id="personalStop" type="button" class="btn btn-reset" hidden>停止</button>
+                        </div>
+                    </div>
+                </form>
+                <div class="personal-status">
+                    <p id="personalStatus" class="field-hint" role="status"></p>
+                    <p id="personalSaved" class="field-hint" role="status" hidden></p>
+                </div>
+                <progress id="personalProgress" value="0" max="1" hidden aria-label="规划进度"></progress>
+            </section>
+            <section class="planner-results-panel" aria-labelledby="personalResultTitle">
+                <div class="personal-heading personal-result-heading">
+                    <div>
+                        <h2 id="personalResultTitle">打造结果</h2>
+                        <p id="personalSummary" class="field-hint" role="status" aria-live="polite">只显示极品及以上。开始规划后可筛选。</p>
+                    </div>
+                    <button id="personalExportResults" class="btn btn-reset" type="button" disabled>导出筛选结果</button>
+                </div>
+                <div class="personal-filters" role="group" aria-label="结果筛选">
+                    <label>部位 <select id="personalResultPart" disabled><option value="0">全部部位</option></select></label>
+                    <label>主目标 <select id="personalResultGoal" disabled><option value="all">全部主目标</option></select></label>
+                    <label>最终词条 <select id="personalResultAffix" disabled><option value="">不限词条</option></select></label>
+                    <label>地区附加 <select id="personalResultRegion" disabled><option value="">不限附加</option></select></label>
+                    <label>档次
+                        <select id="personalResultGrade" disabled>
+                            <option value="premium">极品及以上</option>
+                            <option value="artifact">仅神器</option>
+                        </select>
+                    </label>
+                    <label>排序
+                        <select id="personalSort" disabled>
+                            <option value="attribute">目标属性最高</option>
+                            <option value="score" selected>最终评分最高</option>
+                            <option value="silver">总银两最少</option>
+                            <option value="mud">总连金泥最少</option>
+                        </select>
+                    </label>
+                    <button id="personalResetFilters" class="btn btn-reset" type="button" disabled>清除筛选</button>
+                </div>
+                <div id="personalResults" class="personal-results">
+                    <div id="personalResultTable" class="personal-table-wrap" role="region" aria-label="装备结果表" tabindex="0" hidden>
+                        <table class="personal-result-table" aria-labelledby="personalResultTitle">
+                            <thead><tr>
+                                <th scope="col">装备与路线</th><th scope="col">成品属性</th><th scope="col">最终词条</th>
+                                <th scope="col">地区附加</th><th scope="col">评分</th><th scope="col">总成本</th>
+                            </tr></thead>
+                            <tbody id="personalResultBody"></tbody>
+                        </table>
+                    </div>
+                    <p id="personalResultEmpty" class="field-hint personal-result-empty" hidden></p>
+                    <button id="personalResultMore" class="btn btn-reset personal-more" type="button" hidden>显示更多</button>
+                </div>
+            </section>
+            <template id="personalRowTemplate">
+                <fieldset class="personal-row" aria-label="部位打造配置">
+                    <div class="personal-fields">
+                        <label>部位 <select data-key="part"></select></label>
+                        <div class="personal-group-title" data-group-title hidden>
+                            <strong data-group-name></strong>
+                            <span data-group-parts></span>
+                        </div>
+                        <div class="personal-target-field">
+                            <span class="personal-field-label">主目标</span>
+                            <button type="button" class="personal-target-trigger" data-action="picker" aria-expanded="false" aria-label="多选主目标">
+                                <span data-target-label>不限</span>
+                            </button>
+                        </div>
+                        <label>共用附目标 <select data-key="secondary"></select></label>
+                        <label>共用地区附加 <select data-key="region"></select></label>
+                        <button type="button" class="btn btn-reset personal-remove" data-action="remove-part">移除</button>
+                        <button type="button" class="btn btn-reset personal-remove" data-action="restore-member" hidden>恢复共用</button>
+                    </div>
+                    <div class="personal-target-picker" data-picker hidden>
+                        <div class="personal-picker-tools">
+                            <input type="search" data-key="search" aria-label="搜索主目标" placeholder="搜索属性">
+                            <button type="button" class="personal-direction" data-action="clear-targets">不限</button>
+                            <button type="button" class="personal-direction" data-action="member-goals" hidden></button>
+                        </div>
+                        <div class="personal-target-options" data-target-options role="group" aria-label="主目标可多选"></div>
+                        <p class="field-hint" data-no-targets hidden>没有匹配的属性。</p>
+                    </div>
+                    <details class="personal-restrictions">
+                        <summary>共用图纸、地点与预算</summary>
+                        <div class="personal-extra">
+                            <label>图纸 <select data-key="paper"></select></label>
+                            <label>打造地点 <select data-key="place"></select></label>
+                            <label hidden>预算
+                                <select data-key="memberMudMode">
+                                    <option value="shared">沿用组预算</option>
+                                    <option value="global">用全局预算</option>
+                                    <option value="custom">单独设置</option>
+                                </select>
+                            </label>
+                            <label>单件连金泥上限 <input data-key="mud" type="number" min="10" max="1000" placeholder="用默认上限"></label>
+                        </div>
+                    </details>
+                    <details class="personal-restrictions">
+                        <summary>单项目标设置</summary>
+                        <div class="personal-goals" data-goals></div>
+                    </details>
+                    <details class="personal-restrictions" data-group-members hidden>
+                        <summary>部位例外设置 <span class="personal-member-note" data-group-status></span></summary>
+                        <p class="field-hint">默认使用各部位可用图纸。可展开单个部位调整条件。</p>
+                        <div class="personal-member-list" data-member-list></div>
+                    </details>
+                </fieldset>
+            </template>
+            <template id="personalMemberTemplate">
+                <details class="personal-member">
+                    <summary><strong data-member-name></strong> <span class="personal-member-note" data-member-status></span></summary>
+                </details>
+            </template>
+            <template id="personalGoalTemplate">
+                <details class="personal-goal">
+                    <summary data-goal-title></summary>
+                    <div class="personal-extra">
+                        <label>附目标 <select data-key="secondary"></select></label>
+                        <label>地区附加 <select data-key="region"></select></label>
+                        <label>主目标下限 <input data-key="minimum" type="number" min="0" step="any" placeholder="不限"></label>
+                    </div>
+                    <details class="personal-goal-advanced">
+                        <summary>单独设置图纸、地点与预算</summary>
+                        <div class="personal-extra">
+                            <label>图纸 <select data-key="paper"></select></label>
+                            <label>打造地点 <select data-key="place"></select></label>
+                            <label>预算
+                                <select data-key="mudMode">
+                                    <option value="shared">用共用预算</option>
+                                    <option value="global">用全局预算</option>
+                                    <option value="custom">单独设置</option>
+                                </select>
+                            </label>
+                            <label>单件连金泥上限 <input data-key="mud" type="number" min="10" max="1000" required></label>
+                        </div>
+                    </details>
+                    <button type="button" class="btn btn-reset" data-action="remove-variant" hidden>移除此方案</button>
+                </details>
+            </template>
+        </main>
+
         <main class="planner-main planner-tool-view" data-planner-view="standards" hidden>
             <aside class="planner-intro planner-intro-standards">
                 <strong>基础属性参考与精炼上限</strong>
@@ -148,8 +316,12 @@
     <script src="../shared/sql-wasm-embed.js"></script>
     <script src="../shared/save_decrypt.js"></script>
     <script src="../shared/archive_state.js"></script>
-    <script src="../shared/equip_auto_optimizer.js?v=20261127routefix1"></script>
-    <script src="./planner.js?v=20261126tools1"></script>
-    <script src="../pwa.js"></script>
+    <script src="../shared/equip_auto_optimizer.js?v=20261209personal1"></script>
+    <script src="./personal-refinement.js"></script>
+    <script src="./personal-planner-core.js"></script>
+    <script src="./personal-planner-results.js"></script>
+    <script src="./personal-planner-editor.js"></script>
+    <script src="./personal-planner.js"></script>
+    <script src="./planner.js?v=20261209personal1"></script>
 </body>
 </html>

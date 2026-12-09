@@ -335,7 +335,7 @@
         }).join('');
     }
     function switchPlannerTool(tool, updateUrl) {
-        var selected = ['target', 'fixed', 'standards'].indexOf(tool) >= 0 ? tool : 'target';
+        var selected = ['target', 'fixed', 'personal', 'standards'].indexOf(tool) >= 0 ? tool : 'target';
         document.querySelectorAll('[data-planner-tool]').forEach(function (button) { var active = button.dataset.plannerTool === selected; button.classList.toggle('is-active', active); button.setAttribute('aria-selected', active ? 'true' : 'false'); });
         document.querySelectorAll('[data-planner-view]').forEach(function (view) { view.hidden = view.dataset.plannerView !== selected; });
         if (updateUrl && window.history && typeof window.history.replaceState === 'function') {
@@ -361,6 +361,13 @@
         $('propertyFilter').addEventListener('change', renderResults); $('attachOnly').addEventListener('change', renderResults);
         $('btnTargetPlan').addEventListener('click', runTarget); $('btnTargetCancel').addEventListener('click', function () { targetCancelRequested = true; $('btnTargetCancel').disabled = true; }); $('targetPart').addEventListener('change', fillTargetOptions);
         loadSharedSave();
+        if (window.mountPersonalEquipmentPlanner) window.mountPersonalEquipmentPlanner({
+            partNames: PART_NAMES, bridge: bridge(), ensureEquipmentEngine: ensureEquipmentEngine,
+            readState: function () {
+                var shared = typeof loadShareStore === 'function' ? loadShareStore() : null;
+                return extractMakeRnd(shared && shared.data);
+            },
+        });
         renderLimitsTable();
         switchPlannerTool(new URLSearchParams(window.location.search).get('tool') || 'target', false);
     }

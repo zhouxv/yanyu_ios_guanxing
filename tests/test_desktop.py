@@ -312,6 +312,37 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs['creationflags'],
                          getattr(__import__('subprocess'), 'CREATE_NO_WINDOW', 0))
 
+    def test_equipment_targets_persist_across_local_sites(self):
+        root = Path(self.tmp.name) / 'web'
+        root.mkdir()
+        config = {'version': 4, 'count': 20,
+                  'rows': [{'group': 'accessories', 'secondary': 'str', 'region': 'mp_f',
+                            'goals': [{'target': 'atk_add'}, {'target': 'speed_add', 'region': ''}],
+                            'overrides': {'9': {'paper': 3119, 'region': ''}}}]}
+
+        def call(site, payload, origin):
+            connection = http.client.HTTPConnection('127.0.0.1', site.httpd.server_port, timeout=5)
+            try:
+                connection.request('POST', site.prefix + 'api/equipment-planner/config',
+                                   body=json.dumps(payload),
+                                   headers={'Content-Type': 'application/json', 'Origin': origin})
+                response = connection.getresponse()
+                return response.status, response.read()
+            finally:
+                connection.close()
+
+        first = LocalSite(root, journal_root=self.tmp.name)
+        try:
+            self.assertEqual(call(first, {'op': 'save', 'config': config}, 'http://other.example')[0], 403)
+            self.assertEqual(call(first, {'op': 'save', 'config': config}, first.origin)[0], 200)
+        finally:
+            first.close()
+        reopened = LocalSite(root, journal_root=self.tmp.name)
+        self.addCleanup(reopened.close)
+        status, body = call(reopened, {'op': 'load'}, reopened.origin)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['config'], config)
+
 
 if __name__ == '__main__':
     unittest.main()

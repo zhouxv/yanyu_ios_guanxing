@@ -24,8 +24,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Equipment orange blueprint and material regression
-        run: node tests/test_equipment_features.cjs
+      - name: Equipment crafting and planning regressions
+        run: |
+          node tests/test_equipment_features.cjs
+          node tests/test_equipment_planner.cjs
+          node tests/test_personal_equipment_planner.cjs
       - name: Wash and Hengshan route regressions
         shell: bash
         run: |

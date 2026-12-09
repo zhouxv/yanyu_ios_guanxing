@@ -13,6 +13,7 @@ import tempfile
 import threading
 from urllib.parse import unquote, urlsplit
 
+from .equipment_planner_config import CONFIG_ROUTE, post_equipment_planner_config
 from .hengshan_journal import HengshanJournal
 
 
@@ -43,6 +44,9 @@ class LocalSite:
                 error_status, relative = self._relative_path()
                 if error_status:
                     self.send_error(error_status)
+                    return
+                if relative == CONFIG_ROUTE:
+                    post_equipment_planner_config(self, site)
                     return
                 if relative == 'api/hengshan-sequence':
                     self._post_hengshan()

@@ -10,3 +10,6 @@ node_modules/
 *.dpapi
 keys.local.json
 keys.user.json
+/.guanxing-upstream-pr/
+/.hengshan-upstream-port/
+/.wash-compare-development/

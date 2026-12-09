@@ -235,21 +235,13 @@
                             maxWashSteps: 2000000, maxUniqueStates: 300000},
                         runtime: {beamWidth: 150, chainBeamWidth: 24, maxDepth: 150,
                             maxRunWashes: 1000, maxPolicyWashes: 300000}}};
+            const response = await fetch(apiUrl, {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, signal: awashController.signal,
+                body: JSON.stringify(requestBody)});
             let payload;
-            if (globalThis.AWashBrowserClient
-                && AWashBrowserClient.supported()) {
-                payload = await AWashBrowserClient.search(requestBody, {
-                    signal: awashController.signal,
-                    onProgress,
-                });
-            } else {
-                const response = await fetch(apiUrl, {method: 'POST',
-                    headers: {'Content-Type': 'application/json'}, signal: awashController.signal,
-                    body: JSON.stringify(requestBody)});
-                try { payload = await response.json(); }
-                catch (_) { throw new Error(`AWASH 服务返回非 JSON（HTTP ${response.status}），请确认已运行支持 AWASH 的本地程序。`); }
-                if (!response.ok) throw new Error(payload?.error || `AWASH 请求失败（HTTP ${response.status}）。`);
-            }
+            try { payload = await response.json(); }
+            catch (_) { throw new Error(`AWASH 服务返回非 JSON（HTTP ${response.status}）。`); }
+            if (!response.ok) throw new Error(payload?.error || `AWASH 请求失败（HTTP ${response.status}）。`);
             const route = AutoWash2RouteView.normalizeRoute(payload.route, index, name);
             if (route) {
                 routes.push(route);

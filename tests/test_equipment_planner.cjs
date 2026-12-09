@@ -100,7 +100,7 @@ assert.match(limitsHtml, /攻击<\/th><td>163<\/td><td>122<\/td><td>81<\/td>/,
     'attack limits must list three individual slot maxima instead of only a total');
 const html = fs.readFileSync(path.join(root, 'web/planner/index.html'), 'utf8');
 assert.deepEqual(Array.from(html.matchAll(/data-planner-tool="([^"]+)"/g), match => match[1]),
-    ['target', 'fixed', 'standards']);
+    ['target', 'fixed', 'personal', 'standards']);
 assert.match(html, /来源：B站《丶索巴宰》/);
 assert.ok(fs.existsSync(path.join(root, 'web/planner/pvp-refine-standards.png')));
 const simulator = fs.readFileSync(path.join(root, 'web/shared/simulator.js'), 'utf8');
